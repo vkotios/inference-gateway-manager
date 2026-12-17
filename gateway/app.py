@@ -969,6 +969,19 @@ def create_app(config, admin_key, inference_key, state_dir):
             return {"context": contexts[-1], "records": records, "fit": fit}
         return {"context": context, "record": records[0]}
 
+    def chat_row(name, key, spec):
+        loaded = manager.phase == "ready" and manager.engine == name and manager.model == key
+        row = {
+            "id": key,
+            "object": "model",
+            "owned_by": name,
+            "status": "loaded" if loaded else "unloaded",
+        }
+        context = (manager.active_settings or {}).get("context") if loaded else spec.get("context")
+        if type(context) is int and context > 0:
+            row.update(context_length=context, max_model_len=context)
+        return row
+
     @app.get("/v1/models")
     async def models():
         manager.refresh_liveness()
@@ -977,20 +990,7 @@ def create_app(config, admin_key, inference_key, state_dir):
         return {
             "object": "list",
             "data": [
-                {
-                    "id": key,
-                    "object": "model",
-                    "owned_by": name,
-                    "context_length": manager.active_settings["context"]
-                    if manager.engine == name
-                    and manager.model == key
-                    and manager.phase == "ready"
-                    and manager.active_settings
-                    else spec.get("context"),
-                    "status": "loaded"
-                    if manager.engine == name and manager.model == key and manager.phase == "ready"
-                    else "unloaded",
-                }
+                chat_row(name, key, spec)
                 for name, e in config["engines"].items()
                 for key, spec in e["models"].items()
                 if spec.get("enabled", True)
