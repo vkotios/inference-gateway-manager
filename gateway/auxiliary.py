@@ -173,7 +173,16 @@ class Auxiliary:
             return configured
         return configured.get(kind, DEFAULT_DRAIN[kind])
 
-    def owns_decision(self, pid):
+    def owns_process(self, item):
+        """Match exact live workers. Only decision runners own an isolated session."""
+        for worker in self.services.values():
+            if (
+                worker.process is not None
+                and worker.process.returncode is None
+                and worker.leader == item
+            ):
+                return True
+        pid = item[0]
         service = self.services.get("decisions")
         if (
             not service
@@ -696,9 +705,9 @@ class Auxiliary:
                 self._clear_worker(service)
                 raise refusal(503, "Auxiliary worker failed to start", "worker_failed") from None
             service.process = process
+            service.leader = identity(process.pid)
             try:
                 if decision_worker:
-                    service.leader = identity(process.pid)
                     await decisions.ready(service, spec)
                 elif llama:
                     await aux_llama.wait_ready(process, service.llama_directory.name)
@@ -725,7 +734,11 @@ class Auxiliary:
         if process:
             if process.returncode is None:
                 try:
-                    if service.leader and identity(process.pid) == service.leader:
+                    if (
+                        service.name == "decisions"
+                        and service.leader
+                        and identity(process.pid) == service.leader
+                    ):
                         os.killpg(process.pid, 9)
                     else:
                         process.kill()

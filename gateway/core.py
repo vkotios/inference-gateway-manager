@@ -136,7 +136,7 @@ class Manager:
                         if (
                             item
                             and p.pid != os.getpid()
-                            and not (self.auxiliary and self.auxiliary.owns_decision(p.pid))
+                            and not (self.auxiliary and self.auxiliary.owns_process(item))
                         ):
                             found.append(item)
                         break
