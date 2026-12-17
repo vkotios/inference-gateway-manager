@@ -13,4 +13,11 @@ clients, pipe the authenticated response into
 `openclaw` in place of `opencode`. Merge the result into the matching provider's
 models map (OpenCode) or the matching model entry by ID (OpenClaw). Preserve
 other fields and reload the client configuration. Repeat after each change.
+For example, set IGM_URL to the gateway origin without /v1 and export
+IGM_INFERENCE_KEY in your shell. Run this from the repository root.
+
+```sh
+curl -fsS -H "Authorization: Bearer $IGM_INFERENCE_KEY" "$IGM_URL/v1/models" | python examples/served_limits.py opencode --output 4096
+```
+
 This produces a snapshot. Existing sessions may cache earlier limits.

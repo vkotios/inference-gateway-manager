@@ -1,5 +1,7 @@
 # Client setup
 
+See [served context limits](served-context.md) for live discovery and static client settings.
+
 Load the model through the dashboard/control API before selecting it in a client. An inference request never implicitly starts or switches an engine. The inference host runs Linux; client machines can run Windows, macOS or Linux.
 
 See [model controls and remote MCP](features.md) for context/reasoning selection, Hermes/OpenCode configuration-fragment export, and installation of the optional stdio controller on a client machine. A client's smaller conversation budget does not resize the loaded engine; changing engine capacity requires an explicit reload.
