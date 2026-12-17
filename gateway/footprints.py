@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 CHAT = "chat"
-KINDS = (CHAT, "transcription", "embeddings")
+KINDS = (CHAT, "transcription", "embeddings", "decisions")
 SOURCES = ("measured", "estimate")
 VERSION = 1
 
@@ -304,7 +304,9 @@ def aux_fingerprint(kind, model, spec):
         "threads": spec.get("threads", 4),
         "id": path_identity(path),
     }
-    if spec.get("backend") == "llama.cpp":
+    if kind == "decisions":
+        data["plane"] = spec["plane"]
+    if kind == "decisions" or spec.get("backend") == "llama.cpp":
         runner = Path(spec["runner"])
         identities = []
         for file in (path, runner):

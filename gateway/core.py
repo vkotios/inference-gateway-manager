@@ -133,7 +133,11 @@ class Manager:
                         not matcher.get("argv_contains") or matcher["argv_contains"] in argv
                     ):
                         item = identity(p.pid)
-                        if item and p.pid != os.getpid():
+                        if (
+                            item
+                            and p.pid != os.getpid()
+                            and not (self.auxiliary and self.auxiliary.owns_decision(p.pid))
+                        ):
                             found.append(item)
                         break
             except (psutil.Error, OSError):

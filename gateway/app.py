@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from . import __version__
+from . import __version__, decisions
 from .admission import (
     INTERACTIVE,
     PRIORITIES,
@@ -1006,6 +1006,7 @@ def create_app(config, admin_key, inference_key, state_dir):
                     else "unloaded",
                 }
                 for name, item in auxiliary.view().items()
+                if name != "decisions"
                 for model_id in item["models"]
             ],
         }
@@ -1016,6 +1017,39 @@ def create_app(config, admin_key, inference_key, state_dir):
     @app.get("/", include_in_schema=False)
     async def index():
         return FileResponse(static / "index.html")
+
+    @app.get("/v1/systemone/models")
+    async def decision_models():
+        service = auxiliary.get("decisions")
+        active = (
+            service.model
+            if service.enabled
+            and not service.draining
+            and service.process
+            and service.process.returncode is None
+            else None
+        )
+        return {
+            "active_model": active,
+            "data": [
+                {"id": key, "capabilities": decisions.capabilities(spec)}
+                for key, spec in service.models.items()
+            ],
+        }
+
+    @app.post("/v1/systemone")
+    async def systemone(request: Request):
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > 1024 * 1024:
+                raise HTTPException(413, "Decision request exceeds 1 MiB")
+            data.extend(chunk)
+        try:
+            body = json.loads(data, parse_constant=reject_constant, parse_float=finite_float)
+            validate_json_depth(body)
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "Invalid decision JSON") from None
+        return await auxiliary.infer("decisions", None, body)
 
     @app.post("/v1/embeddings")
     async def embeddings(request: Request):

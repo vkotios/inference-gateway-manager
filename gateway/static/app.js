@@ -165,7 +165,7 @@ const RESTORE_HELP = {
 };
 const auxParts = {};
 function auxControl(name) {
-  const title = name === "transcription" ? "Transcription" : "Embeddings";
+  const title = name === "transcription" ? "Transcription" : name === "decisions" ? "Decisions" : "Embeddings";
   const row = document.createElement("div"); row.id = "aux-" + name; row.className = "auxrow";
   const controls = document.createElement("div"); controls.className = "controls";
   const label = document.createElement("label"); label.append(title);
@@ -194,12 +194,17 @@ function showAuxServices(services) {
   auxState = services;
   const root = $("aux-services");
   let loaded = 0, enabled = 0;
-  for (const name of ["transcription", "embeddings"]) {
+  for (const name of ["transcription", "embeddings", "decisions"]) {
+    if (name === "decisions" && !services?.decisions && !auxParts[name]) continue;
     let part = auxParts[name];
     if (!part) { part = auxParts[name] = auxControl(name); root.append(part.row); }
     const item = services?.[name], select = part.select;
     const selected = select.value; select.replaceChildren(); option(select, "", "Choose model");
-    for (const model of item?.models || []) option(select, model, model);
+    for (const model of item?.models || []) {
+      const info = item.footprints?.[model];
+      const detail = info?.plane ? " · " + info.plane.toUpperCase() + (info.eligible ? "" : " · " + info.reason.replaceAll("_", " ")) : "";
+      option(select, model, model + detail);
+    }
     if ([...select.options].some(x => x.value === selected)) select.value = selected;
     else if (item?.model) select.value = item.model;
     else if (item?.desired_model) select.value = item.desired_model;
@@ -217,7 +222,7 @@ function showAuxServices(services) {
     const fp = item?.footprints?.[select.value];
     part.chip.textContent = authenticated && fp ? `${fmtGiB(fp.needs_bytes)} ${fp.calibrated ? "measured" : "estimated"}` : "";
     part.main.textContent = item?.loaded ? "Unload" : "Load";
-    part.main.disabled = !authenticated || auxBusy || !item || !!item.busy || (!item.loaded && (!item.enabled || !select.value));
+    part.main.disabled = !authenticated || auxBusy || !item || !!item.busy || (!item.loaded && (!item.enabled || !select.value || fp?.eligible === false));
     part.main.title = item && !item.loaded && !item.enabled ? "Enable the service first" : "";
     part.toggle.textContent = item?.enabled ? "Disable" : "Enable";
     part.toggle.disabled = !authenticated || auxBusy || !item || !!item.busy;

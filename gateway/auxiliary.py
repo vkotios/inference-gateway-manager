@@ -21,8 +21,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import aux_llama
-from .core import finish_cleanup
+from . import aux_llama, decisions
+from .core import finish_cleanup, identity
 from .footprint_recorder import process_resident_bytes
 from .footprints import (
     CHAT,
@@ -41,7 +41,7 @@ from .memory_admission import (
 
 GIB = 1024**3
 RESTORE_POLICIES = ("never", "after_clean_shutdown", "on_demand")
-DEFAULT_DRAIN = {"embeddings": 30, "transcription": 600}
+DEFAULT_DRAIN = {"decisions": 30, "embeddings": 30, "transcription": 600}
 GGUF_REQUEST_LIMIT = 8
 GGUF_QUEUE_TIMEOUT = 60
 MAX_FAILED_RESTORES_PER_HOUR = 3
@@ -93,6 +93,8 @@ class Service:
     desired_model: str | None = None  # what the operator last asked to have loaded
     loading_model: str | None = None
     process: object = None
+    port: int | None = None
+    leader: tuple | None = None
     llama_directory: tempfile.TemporaryDirectory | None = None
     llama_requests: int = 0
     llama_request_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -128,7 +130,8 @@ class Auxiliary:
         self.store = store if store is not None else FootprintStore(None)
         self.services = {
             name: Service(name, options.get(name, {}).get("models", {}))
-            for name in ("transcription", "embeddings")
+            for name in ("transcription", "embeddings", "decisions")
+            if name != "decisions" or name in options
         }
         self.memory = MemoryAdmission(
             effective_available_memory, options.get("minimum_free_bytes", 4 * GIB)
@@ -169,6 +172,23 @@ class Auxiliary:
         if isinstance(configured, int):
             return configured
         return configured.get(kind, DEFAULT_DRAIN[kind])
+
+    def owns_decision(self, pid):
+        service = self.services.get("decisions")
+        if (
+            not service
+            or not service.leader
+            or not service.process
+            or service.process.returncode is not None
+        ):
+            return False
+        try:
+            return (
+                os.getsid(pid) == service.process.pid
+                and identity(service.process.pid) == service.leader
+            )
+        except OSError:
+            return False
 
     def active(self):
         return any(s.process is not None for s in self.services.values())
@@ -276,7 +296,7 @@ class Auxiliary:
         spec = self.get(name).models[model]
         found = self.store.lookup(name, model, self.aux_fp(name, model))
         if found is not None:
-            if spec.get("backend") == "llama.cpp":
+            if name == "decisions" or spec.get("backend") == "llama.cpp":
                 return replace(
                     found,
                     steady_bytes=max(found.steady_bytes, spec["load_bytes"]),
@@ -436,7 +456,23 @@ class Auxiliary:
         view = {}
         for model in service.models:
             fp = self.aux_footprint(service.name, model)
+            extra = {}
+            if service.name == "decisions":
+                try:
+                    others = [self._aux_entry(s) for s in self._live_services(exclude=service)]
+                    fit = self.fit_decision(
+                        self.chat_entries(), [*others, (service.name, model, fp)]
+                    )
+                    reason = fit.reason if fit else "memory_unknown"
+                except HTTPException:
+                    reason = "unmanaged_engine"
+                extra = {
+                    **decisions.capabilities(service.models[model]),
+                    "eligible": reason == "ok",
+                    "reason": reason,
+                }
             view[model] = {
+                **extra,
                 "source": fp.source,
                 "calibrated": fp.source == "measured",
                 "needs_bytes": fp.needs_bytes,
@@ -513,6 +549,8 @@ class Auxiliary:
                 raise HTTPException(409, "Service is processing a request")
             service.enabled = enabled
             if not enabled:
+                if name == "decisions":
+                    await self._stop(service)
                 service.desired_model = None
                 service.suspended_reason = None
             self._save_state()
@@ -612,7 +650,8 @@ class Auxiliary:
                 raise refusal(503, str(exc), "insufficient_memory", 60) from None
         try:
             self._clear_worker(service)
-            llama = spec.get("backend") == "llama.cpp"
+            decision_worker = name == "decisions"
+            llama = decision_worker or spec.get("backend") == "llama.cpp"
             memory_limit = max(8 * GIB, 4 * footprint.needs_bytes)
             env = os.environ.copy()
             for key in ("IGM_CONTROL_KEY", "IGM_INFERENCE_KEY"):
@@ -627,7 +666,11 @@ class Auxiliary:
                     service.llama_directory = tempfile.TemporaryDirectory(
                         prefix="igm-embed-", dir="/tmp", ignore_cleanup_errors=True
                     )
-                    args = aux_llama.launch_args(spec, service.llama_directory.name, memory_limit)
+                    args = (
+                        decisions.launch(service, spec)
+                        if decision_worker
+                        else aux_llama.launch_args(spec, service.llama_directory.name, memory_limit)
+                    )
                 else:
                     args = [
                         self.options.get("worker_python", sys.executable),
@@ -635,12 +678,15 @@ class Auxiliary:
                         name,
                         spec["path"],
                     ]
+                if decision_worker and spec["plane"] == "cpu":
+                    args = ["prlimit", f"--as={memory_limit}", "--", *args]
                 process = await asyncio.create_subprocess_exec(
                     *args,
                     stdin=asyncio.subprocess.DEVNULL if llama else asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.DEVNULL if llama else asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
                     env=env,
+                    start_new_session=decision_worker,
                     limit=16 * 1024 * 1024,
                 )
             except asyncio.CancelledError:
@@ -651,7 +697,10 @@ class Auxiliary:
                 raise refusal(503, "Auxiliary worker failed to start", "worker_failed") from None
             service.process = process
             try:
-                if llama:
+                if decision_worker:
+                    service.leader = identity(process.pid)
+                    await decisions.ready(service, spec)
+                elif llama:
                     await aux_llama.wait_ready(process, service.llama_directory.name)
                 else:
                     line = await asyncio.wait_for(process.stdout.readline(), timeout=180)
@@ -660,7 +709,7 @@ class Auxiliary:
             except asyncio.CancelledError:
                 await finish_cleanup(asyncio.create_task(self._stop(service)))
                 raise
-            except (OSError, ValueError, asyncio.TimeoutError):
+            except Exception:
                 await finish_cleanup(asyncio.create_task(self._stop(service)))
                 raise refusal(503, "Auxiliary worker failed to start", "worker_failed") from None
             service.model = model
@@ -676,13 +725,18 @@ class Auxiliary:
         if process:
             if process.returncode is None:
                 try:
-                    process.kill()
+                    if service.leader and identity(process.pid) == service.leader:
+                        os.killpg(process.pid, 9)
+                    else:
+                        process.kill()
                 except ProcessLookupError:
                     pass
             await process.wait()
         self._clear_worker(service)
 
     def _clear_worker(self, service):
+        service.leader = None
+        service.port = None
         service.process = None
         service.model = None
         if service.llama_directory is not None:
@@ -776,6 +830,28 @@ class Auxiliary:
 
     async def infer(self, name, model, payload):
         service = self.get(name)
+        if name == "decisions":
+            if not service.model or not service.enabled or service.draining:
+                raise self.unavailable(service)
+            model = service.model
+            backend = service.process
+            payload = decisions.normalize(payload, model, service.models[model])
+            options = self.options[name]
+            if service.llama_requests >= 1 + options.get("max_queue_depth", 8):
+                raise refusal(429, "Decision queue full", "decision_queue_full", 1)
+            service.llama_requests += 1
+            try:
+                async with asyncio.timeout(options.get("request_timeout_s", 30)):
+                    async with service.llama_request_lock:
+                        if service.draining or service.suspended_reason:
+                            raise self.unavailable(service)
+                        if service.process is not backend:
+                            raise HTTPException(409, "Decision worker changed")
+                        return await self._infer(service, model, payload)
+            except TimeoutError:
+                raise refusal(504, "Decision timed out", "decision_timeout") from None
+            finally:
+                service.llama_requests -= 1
         if service.models.get(model, {}).get("backend") != "llama.cpp":
             return await self._infer(service, model, payload)
 
@@ -819,6 +895,10 @@ class Auxiliary:
         try:
             try:
                 async with self.memory.reserve(budget + self.chat_growth()):
+                    if service.name == "decisions":
+                        result = await decisions.evaluate(service, payload)
+                        self._observe_request(service)
+                        return result
                     if llama_directory is not None:
                         result = await aux_llama.embed(
                             llama_directory.name, payload["input"], service.models[model]["context"]
