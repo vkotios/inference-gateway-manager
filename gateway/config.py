@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import decisions
 from .maintenance import validate_options
 from .settings import validate_capabilities
 
@@ -34,6 +35,7 @@ def validate(config):
         "worker_python",
         "transcription",
         "embeddings",
+        "decisions",
     }:
         raise ValueError("Invalid auxiliary service configuration")
     for key in ("minimum_free_bytes", "host_baseline_bytes"):
@@ -55,7 +57,7 @@ def validate(config):
         drain = {"embeddings": drain, "transcription": drain}
     if (
         not isinstance(drain, dict)
-        or set(drain) - {"embeddings", "transcription"}
+        or set(drain) - {"embeddings", "transcription", "decisions"}
         or any(type(v) is not int or v < 0 for v in drain.values())
     ):
         raise ValueError("drain_seconds must be a non-negative integer or a per-service object")
@@ -85,7 +87,7 @@ def validate(config):
             not isinstance(item, dict)
             or set(item)
             - {"kind", "key", "steady_bytes", "peak_bytes", "request_bytes", "context", "note"}
-            or item.get("kind") not in ("chat", "transcription", "embeddings")
+            or item.get("kind") not in ("chat", "transcription", "embeddings", "decisions")
             or not isinstance(item.get("key"), str)
             or not item["key"]
             or type(item.get("steady_bytes")) is not int
@@ -104,9 +106,19 @@ def validate(config):
     ):
         raise ValueError("worker_python must be an absolute path")
     auxiliary_names = set()
-    for name in ("transcription", "embeddings"):
+    for name in ("transcription", "embeddings", "decisions"):
         service = auxiliary.get(name, {})
-        if not isinstance(service, dict) or set(service) - {"models"}:
+        allowed = {"models"}
+        if name == "decisions" and isinstance(service, dict):
+            for key, default, maximum in [
+                ("max_queue_depth", 8, 64),
+                ("request_timeout_s", 30, 600),
+            ]:
+                allowed.add(key)
+                value = service.get(key, default)
+                if type(value) is not int or not 1 <= value <= maximum:
+                    raise ValueError(f"Invalid decision {key}")
+        if not isinstance(service, dict) or set(service) - allowed:
             raise ValueError("Invalid auxiliary service")
         models = service.get("models", {})
         if not isinstance(models, dict):
@@ -118,6 +130,9 @@ def validate(config):
                 raise ValueError("Auxiliary model IDs must be unique")
             auxiliary_names.add(model_id)
             fields = {"path", "load_bytes", "request_bytes", "threads"}
+            if name == "decisions":
+                fields |= {"backend", "runner", "context", "plane", "upstream_model", "max_options"}
+                decisions.validate(spec)
             if name == "embeddings" and spec.get("backend") == "llama.cpp":
                 fields |= {"backend", "runner", "context", "repack"}
                 if (
