@@ -2,12 +2,12 @@
 
 Configure auxiliary.decisions in the administrator JSON. Omit it to disable the feature.
 Use the dashboard to enable the service and load one model. The existing auxiliary
-restore policy applies. Disabling decisions stops its worker. No implicit model
+restore policy applies. Disable stops the idle worker. If busy, retry after the current request completes (409). No implicit model
 substitution occurs. Review thresholds whenever you select a different model.
 
 ```json
 {
-  "decisions": {
+  "auxiliary": { "decisions": {
     "max_queue_depth": 8,
     "request_timeout_s": 30,
     "models": {
@@ -24,12 +24,12 @@ substitution occurs. Review thresholds whenever you select a different model.
         "load_bytes": 8000000000, "request_bytes": 3000000000
       }
     }
-  }
+  }}
 }
 ```
 
 Budgets are example floors. Account for peak workspace, shared memory and device
-allocations before enabling. Disk size and RSS alone can miss GPU allocations.
+allocations before enabling. CPU workers use an address-space limit. GPU drivers reserve large virtual ranges, so GPU admission relies on configured budgets and measured headroom. Disk size and RSS alone can miss GPU allocations.
 For Elephant use a decision-enabled GGUF with llama_server and plane gpu.
 Use a recent llama.cpp supporting the model tensor layout and System One.
 Gufo requires a compatible pplx_decider extension installed for the runner.

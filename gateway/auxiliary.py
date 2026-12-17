@@ -678,6 +678,8 @@ class Auxiliary:
                         name,
                         spec["path"],
                     ]
+                if decision_worker and spec["plane"] == "cpu":
+                    args = ["prlimit", f"--as={memory_limit}", "--", *args]
                 process = await asyncio.create_subprocess_exec(
                     *args,
                     stdin=asyncio.subprocess.DEVNULL if llama else asyncio.subprocess.PIPE,
@@ -707,7 +709,7 @@ class Auxiliary:
             except asyncio.CancelledError:
                 await finish_cleanup(asyncio.create_task(self._stop(service)))
                 raise
-            except (OSError, ValueError, asyncio.TimeoutError):
+            except Exception:
                 await finish_cleanup(asyncio.create_task(self._stop(service)))
                 raise refusal(503, "Auxiliary worker failed to start", "worker_failed") from None
             service.model = model
@@ -841,6 +843,8 @@ class Auxiliary:
             try:
                 async with asyncio.timeout(options.get("request_timeout_s", 30)):
                     async with service.llama_request_lock:
+                        if service.draining or service.suspended_reason:
+                            raise self.unavailable(service)
                         if service.process is not backend:
                             raise HTTPException(409, "Decision worker changed")
                         return await self._infer(service, model, payload)

@@ -305,7 +305,7 @@ def aux_fingerprint(kind, model, spec):
         "id": path_identity(path),
     }
     if kind == "decisions":
-        data["profile"] = spec
+        data["plane"] = spec["plane"]
     if kind == "decisions" or spec.get("backend") == "llama.cpp":
         runner = Path(spec["runner"])
         identities = []

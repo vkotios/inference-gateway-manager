@@ -177,6 +177,10 @@ async def evaluate(service, payload):
                     or answer.get("choice") not in values
                 ):
                     raise ValueError("Unexpected choice")
+                if question["type"] == "score" and values.keys() != {
+                    str(i) for i in range(len(values))
+                }:
+                    raise ValueError("Unexpected score labels")
                 probabilities = values.values()
             if any(type(p) not in (int, float) or not 0 <= p <= 1 for p in probabilities):
                 raise ValueError("Invalid probability")

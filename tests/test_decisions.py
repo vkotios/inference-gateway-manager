@@ -79,6 +79,7 @@ async def test_worker_lifecycle(tmp_path, backend):
                 401,
                 403,
             )
+            assert (await c.post(path, content=b"NaN")).status_code == 400
             await aux.enable("decisions", True)
             await aux.load("decisions", "demo")
             assert manager.native_processes() == []
@@ -91,13 +92,14 @@ async def test_worker_lifecycle(tmp_path, backend):
             async with asyncio.timeout(3):
                 while not service.busy:
                     await asyncio.sleep(0.01)
+            await asyncio.sleep(0.25)
             queued = asyncio.create_task(c.post(path, json=body))
             async with asyncio.timeout(3):
                 while service.llama_requests < 2:
                     await asyncio.sleep(0.01)
             assert (await c.post(path, json=body)).status_code == 429
             assert (await first).status_code == 504
-            assert (await queued).status_code in (409, 504)
+            assert (await queued).json()["detail"] == "Decision worker changed"
             assert service.process is None and not service.busy
     finally:
         await aux.close()

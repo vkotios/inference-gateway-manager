@@ -1046,8 +1046,9 @@ def create_app(config, admin_key, inference_key, state_dir):
             data.extend(chunk)
         try:
             body = json.loads(data, parse_constant=reject_constant, parse_float=finite_float)
+            validate_json_depth(body)
         except (ValueError, RecursionError):
-            raise HTTPException(422, "Invalid decision JSON") from None
+            raise HTTPException(400, "Invalid decision JSON") from None
         return await auxiliary.infer("decisions", None, body)
 
     @app.post("/v1/embeddings")
