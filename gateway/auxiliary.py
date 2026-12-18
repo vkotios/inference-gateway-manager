@@ -833,13 +833,25 @@ class Auxiliary:
             # A zombie can lose its DRM counters before the driver frees memory.
             self._worker_changes += 1
             try:
-                await process.wait()
+                task = asyncio.create_task(self._reap(service, process))
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await finish_cleanup(task)
+                raise
             finally:
                 self._worker_changes -= 1
-                self._worker_epoch += 1
-        self._clear_worker(service)
+        else:
+            self._clear_worker(service)
+
+    async def _reap(self, service, process):
+        await process.wait()
+        if service.process is process:
+            self._clear_worker(service)
 
     def _clear_worker(self, service):
+        # Status and inference can discover an unexpected exit without _stop.
+        if service.process is not None:
+            self._worker_epoch += 1
         service.leader = None
         service.steady = service.hwm = 0
         service.port = None
@@ -880,7 +892,19 @@ class Auxiliary:
 
         Count overlapping loads and nested cleanup of failed starts independently.
         """
-        return None if self._worker_changes else self._worker_epoch
+        if self._worker_changes:
+            return None
+        # The sampler may observe an exit before status or inference clears it.
+        exited = []
+        for service in self.services.values():
+            process = service.process
+            if process is None:
+                continue
+            if process.returncode is not None:
+                exited.append(service.name)
+            elif service.leader and identity(process.pid) != service.leader:
+                return None  # not yet reaped
+        return self._worker_epoch, tuple(exited)
 
     def resident_bytes(self):
         """Live bytes to exclude from chat, never a historical peak or budget."""

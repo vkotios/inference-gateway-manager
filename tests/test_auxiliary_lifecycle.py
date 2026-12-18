@@ -819,3 +819,67 @@ async def test_worker_staging_and_delayed_exit_do_not_raise_chat_peak(env, monke
     tracker.finish()
     saved = env.store.lookup("chat", "one/small", "fp", 524288)
     assert saved.steady_bytes == saved.peak_bytes == 54 * GIB
+
+
+async def test_cancelled_stop_keeps_teardown_unstable_until_reaped(env, monkeypatch):
+    await env.load_aux("embeddings", "mini")
+    service = env.aux.get("embeddings")
+    worker = service.process
+    waiting, release = asyncio.Event(), asyncio.Event()
+    wait = worker.wait
+    before = env.aux.memory_epoch()
+
+    async def delayed_wait():
+        waiting.set()
+        await release.wait()
+        return await wait()
+
+    monkeypatch.setattr(worker, "wait", delayed_wait)
+    stop = asyncio.create_task(env.aux._stop(service))
+    try:
+        await asyncio.wait_for(waiting.wait(), 5)
+        for _ in range(2):
+            stop.cancel()
+            await asyncio.sleep(0)
+            assert env.aux.memory_epoch() is None
+            assert not stop.done()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(stop, 5)
+    assert worker.returncode is not None and service.process is None
+    assert env.aux.memory_epoch() not in (None, before)
+
+
+@pytest.mark.parametrize("observer", ["view", "infer", "sampler"])
+async def test_unexpected_exit_does_not_charge_cleanup_to_chat(env, observer):
+    await env.load_aux("embeddings", "mini")
+    service = env.aux.get("embeddings")
+    tracker = env.manager.tracker
+    tracker.interval = 3600
+    host = 5 * GIB
+    tracker.sample_used = lambda: host
+    tracker.sample_tree = lambda pids: (GIB, 42 * GIB)
+    tracker.aux_resident = lambda: 0
+    tracker.begin_load("one/small", "fp", 524288)
+    tracker.start()
+    host += 51 * GIB
+    tracker.tick()
+    service.process.kill()
+    await asyncio.wait_for(service.process.wait(), 5)
+    if observer == "view":
+        env.aux.view()
+    elif observer == "infer":
+        with pytest.raises(HTTPException) as exc:
+            await env.aux.infer("embeddings", "mini", {"input": ["a"]})
+        assert exc.value.status_code == 503
+    # The sampler can run before either consumer notices the dead worker.
+    host += 22 * GIB
+    tracker.tick()
+    assert tracker.record_now().peak_bytes == 51 * GIB
+    env.aux.view()
+    assert service.process is None
+    host = (5 + 54) * GIB
+    tracker.tick()
+    tracker.tick()
+    assert tracker.record_now().peak_bytes == 54 * GIB
