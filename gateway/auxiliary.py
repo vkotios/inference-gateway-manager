@@ -154,6 +154,8 @@ class Auxiliary:
         self.blocked_reason = None
         self.attempts = []  # wall-clock times of failed automatic restores
         self._override = {}  # restore settings saved from the portal; they win over the config
+        self._worker_changes = 0
+        self._worker_epoch = 0
         self._fingerprints = {}
         self._probation = {}
         self._wake = asyncio.Event()
@@ -738,6 +740,7 @@ class Auxiliary:
                 _live, token = await self.memory.acquire(footprint.needs_bytes + self.chat_growth())
             except MemoryAdmissionError as exc:
                 raise refusal(503, str(exc), "insufficient_memory", 60) from None
+        self._worker_changes += 1
         try:
             self._clear_worker(service)
             decision_worker = name == "decisions"
@@ -808,6 +811,8 @@ class Auxiliary:
             service.requests_seen = 0
             self._record_worker(service, model, spec)
         finally:
+            self._worker_changes -= 1
+            self._worker_epoch += 1
             self.memory.release(token)
 
     async def _stop(self, service):
@@ -825,7 +830,13 @@ class Auxiliary:
                         process.kill()
                 except ProcessLookupError:
                     pass
-            await process.wait()
+            # A zombie can lose its DRM counters before the driver frees memory.
+            self._worker_changes += 1
+            try:
+                await process.wait()
+            finally:
+                self._worker_changes -= 1
+                self._worker_epoch += 1
         self._clear_worker(service)
 
     def _clear_worker(self, service):
@@ -863,6 +874,13 @@ class Auxiliary:
                 pass
         resident, gpu = tree_bytes(pids)
         return resident + gpu, max(resident, worker_hwm_bytes(pid)) + gpu
+
+    def memory_epoch(self):
+        """None during startup or teardown, otherwise a generation for stable samples.
+
+        Count overlapping loads and nested cleanup of failed starts independently.
+        """
+        return None if self._worker_changes else self._worker_epoch
 
     def resident_bytes(self):
         """Live bytes to exclude from chat, never a historical peak or budget."""

@@ -59,6 +59,8 @@ Rules:
 
 Footprints are recorded automatically: when a chat model reaches ready the gateway measures the larger of the system-wide increase in used memory since just before launch and the engine's own total (proportional resident memory plus GPU memory attributed to its processes), excluding auxiliary workers. A high-water mark is kept while the model stays loaded and written after a settle period and whenever it grows meaningfully. `MemAvailable` alone is not used for the record because it counts reclaimable page cache as available, so a memory-mapped model can look almost free. Auxiliary workers are measured at load and after each request.
 
+During auxiliary startup and shutdown, the gateway keeps the last trusted host estimate and continues measuring chat processes and their GPU allocations. It resumes host updates on the second consecutive sample with the same stable worker set. This covers short switches between polls and the first sample after a worker exits. If chat starts during a transition, subsequent host growth is measured from the first stable chat process total. The gateway still checks live memory before admitting a worker. Existing high-water marks remain in the ledger.
+
 Control API (control credential, same CSRF rules as other controls):
 
 - `GET /api/footprints`: records (with `stale` marks), the model currently being sampled, memory totals, and a compatibility list: each configured chat model at its maximum context with whether it is calibrated and whether it fits with the currently loaded services.
