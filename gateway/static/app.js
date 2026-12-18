@@ -208,7 +208,8 @@ function showAuxServices(services) {
     if (name === "decisions" && !services?.decisions && !auxParts[name]) continue;
     let part = auxParts[name];
     if (!part) { part = auxParts[name] = auxControl(name); root.append(part.row); }
-    const item = services?.[name], select = part.select;
+    let item = services?.[name];
+    const select = part.select;
     const selected = select.value; select.replaceChildren(); option(select, "", "Choose model");
     for (const model of item?.models || []) {
       const info = item.footprints?.[model];
@@ -228,9 +229,8 @@ function showAuxServices(services) {
       if (item.restore?.blocked) text += ` Â· Automatic restore off: ${item.restore.blocked}`;
       if (item.last_error && !item.loaded) text += ` Â· Last restore attempt: ${item.last_error}`;
     }
-    part.text.textContent = text;
-    let fp = item?.footprints?.[select.value];
     if (part.context) {
+      const fp = item?.footprints?.[select.value];
       const field = part.context;
       const sizes = fp?.by_context || {};
       const keys = Object.keys(sizes);
@@ -246,10 +246,12 @@ function showAuxServices(services) {
       field.disabled = !authenticated || auxBusy || !!item?.loaded || keys.length < 2;
       const info = sizes[field.value];
       if (info) {
-        fp = {...fp, ...info};
-        if (!item.loaded && !info.eligible) part.text.textContent += " · " + info.reason.replaceAll("_", " ");
+        item = {...item, footprints: {...item.footprints, [select.value]: {...fp, ...info}}};
+        if (!item.loaded && !info.eligible) text += " · " + info.reason.replaceAll("_", " ");
       }
     }
+    part.text.textContent = text;
+    const fp = item?.footprints?.[select.value];
     part.chip.textContent = authenticated && fp ? `${fmtGiB(fp.needs_bytes)} ${fp.calibrated ? "measured" : "estimated"}` : "";
     part.main.textContent = item?.loaded ? "Unload" : "Load";
     part.main.disabled = !authenticated || auxBusy || !item || !!item.busy || (!item.loaded && (!item.enabled || !select.value || fp?.eligible === false));

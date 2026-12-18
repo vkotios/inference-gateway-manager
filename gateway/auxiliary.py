@@ -500,7 +500,14 @@ class Auxiliary:
                 reason = fit.reason if fit else "memory_unknown"
             except HTTPException:
                 reason = "unmanaged_engine"
+            raw = self.store.lookup(
+                service.name, model, self.aux_fp(service.name, model, context=size), context=size
+            )
             result[str(size)] = dict(
+                budget_applied=bool(
+                    raw
+                    and (raw.steady_bytes < fp.steady_bytes or raw.request_bytes < fp.request_bytes)
+                ),
                 eligible=reason == "ok",
                 reason=reason,
                 needs_bytes=fp.needs_bytes,
