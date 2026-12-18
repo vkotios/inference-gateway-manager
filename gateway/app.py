@@ -108,6 +108,7 @@ class UpdateAction(BaseModel):
 
 
 class AuxiliarySelection(BaseModel):
+    context: StrictInt | None = None
     model_config = ConfigDict(extra="forbid")
     model: str | None = None
 
@@ -799,6 +800,8 @@ def create_app(config, admin_key, inference_key, state_dir):
 
     @app.post("/api/services/{name}/{operation}")
     async def auxiliary_control(name: str, operation: str, payload: AuxiliarySelection):
+        if payload.context is not None and (name != "decisions" or operation != "load"):
+            raise HTTPException(422, "Context is supported only for decision loads")
         if operation in ("enable", "load"):
             manager.check_update()
             enforce_lease()
@@ -809,7 +812,7 @@ def create_app(config, admin_key, inference_key, state_dir):
         if operation == "load":
             if not payload.model:
                 raise HTTPException(400, "Choose a model")
-            return await auxiliary.load(name, payload.model)
+            return await auxiliary.load(name, payload.model, context=payload.context)
         if operation == "unload":
             return await auxiliary.unload(name)
         raise HTTPException(404, "Unknown service operation")
@@ -871,6 +874,11 @@ def create_app(config, admin_key, inference_key, state_dir):
         for name, service in auxiliary.services.items():
             for model_id in service.models:
                 fingerprints[(name, model_id)] = auxiliary.aux_fp(name, model_id)
+                if name == "decisions":
+                    for size in decisions.profiles(service.models[model_id]):
+                        fingerprints[(name, model_id, size)] = auxiliary.aux_fp(
+                            name, model_id, context=size
+                        )
         try:
             available = effective_available_memory()
         except (OSError, ValueError):
@@ -1032,7 +1040,14 @@ def create_app(config, admin_key, inference_key, state_dir):
         return {
             "active_model": active,
             "data": [
-                {"id": key, "capabilities": decisions.capabilities(spec)}
+                {
+                    "id": key,
+                    "capabilities": decisions.capabilities(
+                        service.spec(key) if active == key else spec
+                    ),
+                    "contexts": sorted(decisions.profiles(spec)),
+                    "default_context": spec["context"],
+                }
                 for key, spec in service.models.items()
             ],
         }

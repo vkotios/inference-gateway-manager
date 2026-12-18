@@ -91,6 +91,7 @@ class Service:
     enabled: bool = False
     model: str | None = None  # loaded now
     desired_model: str | None = None  # what the operator last asked to have loaded
+    selected_context: int | None = None
     loading_model: str | None = None
     process: object = None
     port: int | None = None
@@ -109,6 +110,16 @@ class Service:
     last_error: str | None = None
     previous: dict | None = None  # remembered desired state that was not restored
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def spec(self, model, context=None):
+        base = self.models[model]
+        if self.name != "decisions":
+            return base
+        if context is None and model == (self.loading_model or self.model or self.desired_model):
+            context = self.selected_context
+        if context is None:
+            return base
+        return decisions.profiles(base)[context]
 
 
 class Auxiliary:
@@ -239,6 +250,14 @@ class Auxiliary:
             enabled = bool(entry.get("enabled"))
             if desired not in service.models:
                 desired = None
+            if name == "decisions" and desired and restorable:
+                spec = service.models[desired]
+                size = entry.get("context", spec["context"])
+                if type(size) is int and size in decisions.profiles(spec):
+                    service.selected_context = size
+                else:
+                    service.last_error = "Saved decision context is no longer configured"
+                    desired = None
             if restorable:
                 service.enabled, service.desired_model = enabled, desired
             elif enabled or desired:
@@ -259,7 +278,11 @@ class Auxiliary:
             "failed_restores": self.attempts[-10:],
             "settings": dict(self._override),
             "services": {
-                name: {"enabled": s.enabled, "desired_model": s.desired_model}
+                name: {
+                    "enabled": s.enabled,
+                    "desired_model": s.desired_model,
+                    **({"context": s.selected_context} if s.selected_context is not None else {}),
+                }
                 for name, s in self.services.items()
             },
         }
@@ -281,13 +304,14 @@ class Auxiliary:
 
     # -- memory model ------------------------------------------------------------------
 
-    def aux_fp(self, name, model, fresh=False):
+    def aux_fp(self, name, model, fresh=False, context=None):
         """Launch fingerprint of an auxiliary model; the file walk is cached for 30 s."""
-        key, now = (name, model), self.clock()
+        spec = self.get(name).spec(model, context)
+        key, now = (name, model, spec.get("context")), self.clock()
         cached = self._fingerprints.get(key)
         if cached is not None and not fresh and now - cached[1] < 30:
             return cached[0]
-        value = aux_fingerprint(name, model, self.get(name).models[model])
+        value = aux_fingerprint(name, model, spec)
         self._fingerprints[key] = (value, now)
         return value
 
@@ -300,10 +324,15 @@ class Auxiliary:
             self._probation[key] = cached
         return cached[0]
 
-    def aux_footprint(self, name, model):
+    def aux_footprint(self, name, model, context=None):
         """Recorded footprint, else the administrator's budget, else a conservative probation."""
-        spec = self.get(name).models[model]
-        found = self.store.lookup(name, model, self.aux_fp(name, model))
+        spec = self.get(name).spec(model, context)
+        found = self.store.lookup(
+            name,
+            model,
+            self.aux_fp(name, model, context=context),
+            context=spec.get("context") if name == "decisions" else None,
+        )
         if found is not None:
             if name == "decisions" or spec.get("backend") == "llama.cpp":
                 return replace(
@@ -461,24 +490,37 @@ class Auxiliary:
 
     # -- operator controls -------------------------------------------------------------
 
+    def _context_view(self, service, model):
+        result = {}
+        for size in sorted(decisions.profiles(service.models[model])):
+            fp = self.aux_footprint(service.name, model, context=size)
+            try:
+                others = [self._aux_entry(s) for s in self._live_services(exclude=service)]
+                fit = self.fit_decision(self.chat_entries(), [*others, (service.name, model, fp)])
+                reason = fit.reason if fit else "memory_unknown"
+            except HTTPException:
+                reason = "unmanaged_engine"
+            result[str(size)] = dict(
+                eligible=reason == "ok",
+                reason=reason,
+                needs_bytes=fp.needs_bytes,
+                calibrated=fp.source == "measured",
+            )
+        return result
+
     def _models_view(self, service):
         view = {}
         for model in service.models:
             fp = self.aux_footprint(service.name, model)
             extra = {}
             if service.name == "decisions":
-                try:
-                    others = [self._aux_entry(s) for s in self._live_services(exclude=service)]
-                    fit = self.fit_decision(
-                        self.chat_entries(), [*others, (service.name, model, fp)]
-                    )
-                    reason = fit.reason if fit else "memory_unknown"
-                except HTTPException:
-                    reason = "unmanaged_engine"
+                contexts = self._context_view(service, model)
+                current = service.spec(model)
                 extra = {
-                    **decisions.capabilities(service.models[model]),
-                    "eligible": reason == "ok",
-                    "reason": reason,
+                    **decisions.capabilities(current),
+                    "default_context": service.models[model]["context"],
+                    "by_context": contexts,
+                    **contexts[str(current["context"])],
                 }
             view[model] = {
                 **extra,
@@ -498,6 +540,7 @@ class Auxiliary:
             result[name] = {
                 "enabled": service.enabled,
                 "model": service.model,
+                "context": service.selected_context if service.model else None,
                 "loaded": service.process is not None,
                 "busy": service.busy,
                 "models": list(service.models),
@@ -561,11 +604,12 @@ class Auxiliary:
                 if name == "decisions":
                     await self._stop(service)
                 service.desired_model = None
+                service.selected_context = None
                 service.suspended_reason = None
             self._save_state()
         return self.view()
 
-    async def load(self, name, model):
+    async def load(self, name, model, context=None):
         service = self.get(name)
         async with service.lock:
             if not service.enabled:
@@ -574,11 +618,26 @@ class Auxiliary:
                 raise HTTPException(409, "Service is busy")
             if model not in service.models:
                 raise HTTPException(404, "Unknown auxiliary model")
+            if name == "decisions":
+                profiles = decisions.profiles(service.models[model])
+                if context is not None and (type(context) is not int or context not in profiles):
+                    raise HTTPException(422, "Choose a configured decision context")
+            elif context is not None:
+                raise HTTPException(422, "Only decisions support a context selection")
             if service.process and service.process.returncode is None:
-                if service.model == model:
+                if service.model == model and (
+                    context is None or service.selected_context == context
+                ):
                     return self.view()
                 raise HTTPException(409, "Unload the current service model first")
-            await self._load_locked(service, model)
+            previous = service.selected_context
+            if name == "decisions":
+                service.selected_context = context or service.models[model]["context"]
+            try:
+                await self._load_locked(service, model)
+            except BaseException:
+                service.selected_context = previous
+                raise
             # An explicit operator action sets the desired state and clears any restore block.
             service.desired_model = model
             service.suspended_reason = None
@@ -593,6 +652,7 @@ class Auxiliary:
                 raise HTTPException(409, "Service is processing a request")
             await self._stop(service)
             service.desired_model = None
+            service.selected_context = None
             service.suspended_reason = None
             self._save_state()
         return self.view()
@@ -622,7 +682,7 @@ class Auxiliary:
 
     async def _start(self, service, model):
         name = service.name
-        spec = service.models[model]
+        spec = service.spec(model)
         self.aux_fp(name, model, fresh=True)  # a changed model directory is noticed at load
         footprint = self.aux_footprint(name, model)
         if self.manager.lifecycle_busy:
@@ -780,7 +840,7 @@ class Auxiliary:
                 steady,
                 service.hwm,
                 0,
-                None,
+                service.selected_context,
                 self.aux_fp(service.name, model),
                 "measured",
                 self.wall(),
@@ -815,7 +875,7 @@ class Auxiliary:
                     service.steady,
                     service.hwm,
                     extra,
-                    None,
+                    service.selected_context,
                     self.aux_fp(service.name, model),
                     "measured",
                     self.wall(),

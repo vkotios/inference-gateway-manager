@@ -131,7 +131,15 @@ def validate(config):
             auxiliary_names.add(model_id)
             fields = {"path", "load_bytes", "request_bytes", "threads"}
             if name == "decisions":
-                fields |= {"backend", "runner", "context", "plane", "upstream_model", "max_options"}
+                fields |= {
+                    "backend",
+                    "runner",
+                    "context",
+                    "plane",
+                    "upstream_model",
+                    "max_options",
+                    "context_options",
+                }
                 decisions.validate(spec)
             if name == "embeddings" and spec.get("backend") == "llama.cpp":
                 fields |= {"backend", "runner", "context", "repack"}

@@ -9,6 +9,11 @@ from gateway.config import validate
 
 WORKER = r"""
 import http.server,json,socket,sys,time
+flag="--context" if "--context" in sys.argv else "-c"
+assert sys.argv[sys.argv.index(flag)+1]=="8192"
+if flag=="-c":
+    for batch in ["--batch-size","--ubatch-size"]:
+        assert sys.argv[sys.argv.index(batch)+1]=="8192"
 host=sys.argv[sys.argv.index("--host")+1]
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -43,6 +48,7 @@ async def test_worker_lifecycle(tmp_path, backend):
         "plane": "gpu" if backend == "gufo_decision" else "cpu",
         "backend": backend,
         "context": 4096,
+        "context_options": [dict(context=8192, load_bytes=20_000_000, request_bytes=2_000_000)],
         "upstream_model": "native",
         "load_bytes": 10**7,
         "request_bytes": 10**6,
@@ -81,7 +87,27 @@ async def test_worker_lifecycle(tmp_path, backend):
             )
             assert (await c.post(path, content=b"NaN")).status_code == 400
             await aux.enable("decisions", True)
-            await aux.load("decisions", "demo")
+            control = {"Authorization": "Bearer " + "a" * 32}
+            load = "/api/services/decisions/load"
+            for size in (0, True, "8192", 4097):
+                assert (
+                    await c.post(load, headers=control, json={"model": "demo", "context": size})
+                ).status_code == 422
+            before = aux.aux_fp("decisions", "demo")
+            view = aux.view()["decisions"]["footprints"]["demo"]
+            assert view["by_context"]["8192"]["needs_bytes"] == 22_000_000
+            assert view["default_context"] == 4096
+            result = await c.post(load, headers=control, json={"model": "demo", "context": 8192})
+            assert result.status_code == 200, result.text
+            assert result.json()["decisions"]["context"] == 8192
+            assert aux.aux_fp("decisions", "demo") != before
+            assert spec["context"] == 4096
+            assert (
+                await c.post(load, headers=control, json={"model": "demo", "context": 4096})
+            ).status_code == 409
+            assert (await c.get(path + "/models")).json()["data"][0]["capabilities"][
+                "max_context"
+            ] == 8192
             assert manager.native_processes() == []
             assert (await c.get(path + "/models")).json()["active_model"] == "demo"
             assert (await c.get("/v1/models")).json()["data"] == []
@@ -104,3 +130,56 @@ async def test_worker_lifecycle(tmp_path, backend):
     finally:
         await aux.close()
         await manager.close()
+
+
+def test_decision_restore_pins_size_and_rejects_removed_option(tmp_path):
+    from types import SimpleNamespace
+
+    from gateway.auxiliary import Auxiliary
+
+    base = {
+        "context": 4096,
+        "context_options": [dict(context=8192, load_bytes=100, request_bytes=10)],
+    }
+    options = {"restore": "after_clean_shutdown", "decisions": {"models": {"demo": base}}}
+    manager = SimpleNamespace(state_dir=tmp_path)
+    aux = Auxiliary(manager, options)
+    svc = aux.get("decisions")
+    svc.enabled = True
+    svc.desired_model = "demo"
+    svc.selected_context = 8192
+    aux._save_state(clean_shutdown=True)
+    restored = Auxiliary(manager, options)
+    assert restored.get("decisions").spec("demo")["context"] == 8192
+    restored._save_state(clean_shutdown=True)
+    base.pop("context_options")
+    missing = Auxiliary(manager, options).get("decisions")
+    assert missing.desired_model is None
+    assert missing.last_error
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"context": 4096, "load_bytes": 1, "request_bytes": 1},
+        {"context": 8192, "load_bytes": 1},
+        {"context": 8192, "load_bytes": 1, "request_bytes": True},
+        {"context": 8192, "load_bytes": 1, "request_bytes": 1, "runner": "/other"},
+    ],
+)
+def test_context_option_validation(option):
+    from gateway import decisions
+
+    with pytest.raises(ValueError):
+        decisions.validate(
+            dict(
+                backend="llama_server",
+                plane="cpu",
+                runner="/runner",
+                upstream_model="demo",
+                load_bytes=1,
+                request_bytes=1,
+                context=4096,
+                context_options=[option],
+            )
+        )

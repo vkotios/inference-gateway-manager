@@ -30,6 +30,34 @@ def validate(spec):
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"Invalid decision {key}")
 
+    choices = spec.get("context_options", [])
+    if not isinstance(choices, list):
+        raise ValueError("Invalid decision context options")
+    seen = {spec["context"]}
+    for option in choices:
+        if not isinstance(option, dict) or set(option) != {
+            "context",
+            "load_bytes",
+            "request_bytes",
+        }:
+            raise ValueError("Each decision context needs load and request budgets")
+        n = option["context"]
+        if type(n) is not int or not 128 <= n <= 131072 or n in seen:
+            raise ValueError("Invalid or duplicate decision context")
+        if any(
+            type(option[k]) is not int or option[k] <= 0 for k in ("load_bytes", "request_bytes")
+        ):
+            raise ValueError("Invalid decision context budget")
+        seen.add(n)
+
+
+def profiles(spec):
+    """Resolve only administrator-approved contexts and memory floors."""
+    return {
+        spec["context"]: spec,
+        **{row["context"]: {**spec, **row} for row in spec.get("context_options", [])},
+    }
+
 
 def capabilities(spec):
     return {
