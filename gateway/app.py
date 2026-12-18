@@ -170,6 +170,7 @@ def create_app(config, admin_key, inference_key, state_dir):
         store,
         pids=lambda: [p[0] for p in tuple(manager.owned) if identity(p[0]) == p],
         aux_resident=auxiliary.resident_bytes,
+        aux_epoch=auxiliary.memory_epoch,
         interval=footprint_options.get("interval_seconds", 5.0),
         settle_seconds=footprint_options.get("settle_seconds", 30.0),
     )

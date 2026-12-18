@@ -251,3 +251,47 @@ def test_unchanged_mapped_auxiliary_does_not_reduce_chat_delta(tmp_path):
     tracker.start()
     used["v"] += 40 * GIB
     assert tracker.sample_once() == (40 * GIB, 0)
+
+
+def test_switch_between_ticks_ignores_release_tail_then_resumes_host_sampling(tmp_path):
+    epoch = [0]
+    used, tree = {"v": 5 * GIB}, {"v": (GIB, 42 * GIB)}
+    tracker, store, clock = make(tmp_path, used, tree, aux_epoch=lambda: epoch[0])
+    tracker.begin_load("e/m", "fp", 524288)
+    tracker.start()
+    used["v"] += 51 * GIB
+    clock.now = 31
+    tracker.tick()
+    # A complete unload and reload can happen between consecutive samples.
+    epoch[0] += 2
+    used["v"] += 22 * GIB
+    tracker.tick()
+    record = tracker.record_now()
+    assert record.steady_bytes == record.peak_bytes == 51 * GIB
+    used["v"] = 60 * GIB
+    tracker.tick()
+    tracker.finish()
+    assert store.lookup("chat", "e/m", "fp", 524288).peak_bytes == 55 * GIB
+
+
+def test_chat_start_during_worker_change_recovers_host_growth(tmp_path):
+    epoch = [None]
+    used, tree = {"v": 40 * GIB}, {"v": (2 * GIB, 42 * GIB)}
+    tracker, _, clock = make(tmp_path, used, tree, aux_epoch=lambda: epoch[0])
+    tracker.begin_load("e/m", "fp", 4096)
+    tracker.start()
+    used["v"] = 95 * GIB
+    clock.now = 31
+    tree["v"] = (0, 0)
+    tracker.tick()
+    assert not tracker.snapshot()["settled"]
+    tree["v"] = (2 * GIB, 42 * GIB)
+    tracker.sample_once()
+    assert tracker.measured()[:2] == (44 * GIB, 44 * GIB)
+    epoch[0] = 1
+    tracker.sample_once()
+    used["v"] = 50 * GIB
+    tracker.sample_once()
+    used["v"] += 3 * GIB
+    tracker.sample_once()
+    assert tracker.measured()[:2] == (47 * GIB, 47 * GIB)

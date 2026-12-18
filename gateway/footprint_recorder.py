@@ -101,6 +101,7 @@ class FootprintTracker:
         sample_tree=tree_bytes,
         pids=lambda: [],
         aux_resident=lambda: 0,
+        aux_epoch=lambda: 0,
         interval=5.0,
         settle_seconds=30.0,
         rewrite_interval=60.0,
@@ -111,6 +112,7 @@ class FootprintTracker:
         self.sample_tree = sample_tree
         self.pids = pids
         self.aux_resident = aux_resident
+        self.aux_epoch = aux_epoch
         self.interval = interval
         self.settle_seconds = settle_seconds
         self.rewrite_interval = rewrite_interval
@@ -124,10 +126,11 @@ class FootprintTracker:
 
     def begin_load(self, key, fingerprint, context, slots=None):
         """Capture the baseline immediately before an engine launches. ``slots`` only labels the record."""
+        epoch = self.aux_epoch()
         try:
             # Keep this signed: mapped pages may exceed MemTotal - MemAvailable.
             # Only the change in auxiliary bytes should affect the chat delta.
-            baseline = self.sample_used() - self.aux_resident()
+            baseline = self.sample_used() - self.aux_resident() if epoch is not None else None
         except (OSError, ValueError):
             baseline = None
         self.pending = {
@@ -136,6 +139,8 @@ class FootprintTracker:
             "context": context,
             "slots": slots,
             "baseline": baseline,
+            "aux_epoch": epoch,
+            "overlapping_launch": epoch is None,
         }
 
     def start(self):
@@ -191,15 +196,30 @@ class FootprintTracker:
         if cur is None:
             return None
         try:
-            used = self.sample_used()
             resident, gpu = self.sample_tree(list(self.pids()))
+            tree = resident + gpu
+            epoch = self.aux_epoch()
+            # Require consecutive observations of the same stable worker set.
+            # This also covers a complete switch between ticks. Keep the last
+            # trusted host delta, but always track growth in the chat tree.
+            delta = cur["last_delta"]
+            if epoch is not None and epoch == cur["aux_epoch"]:
+                if cur["baseline"] is None and cur["overlapping_launch"] and tree:
+                    # The chat launch itself overlapped a worker change. Anchor
+                    # subsequent host growth to the first stable chat tree.
+                    cur["baseline"] = self.sample_used() - self.aux_resident() - tree
+                    delta = tree
+                elif cur["baseline"] is not None:
+                    delta = max(0, self.sample_used() - cur["baseline"] - self.aux_resident())
+            cur["aux_epoch"] = epoch
         except (OSError, ValueError) as exc:
             self.error = f"Memory sampling failed: {type(exc).__name__}"
             return None
         self.error = None
-        baseline = cur["baseline"]
-        delta = max(0, used - baseline - self.aux_resident()) if baseline is not None else 0
-        tree = resident + gpu
+        if not tree and not delta and not cur["samples"]:
+            # No reliable process or host reading yet. Do not mark a zero
+            # footprint settled and defer the first usable record until rewrite.
+            return None
         cur["last_delta"], cur["last_tree"] = delta, tree
         cur["peak_delta"] = max(cur["peak_delta"], delta)
         cur["peak_tree"] = max(cur["peak_tree"], tree)
@@ -239,6 +259,8 @@ class FootprintTracker:
             )
         if cur["baseline"] is None:
             notes.append("no pre-launch baseline; system change unavailable")
+        elif cur["overlapping_launch"]:
+            notes.append("host growth measured from stable chat tree after worker transition")
         return steady, peak, "; ".join(notes)
 
     def flush(self, reason):
