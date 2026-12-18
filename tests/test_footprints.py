@@ -367,3 +367,14 @@ def test_slot_counts_have_different_fingerprints_and_a_record_does_not_cover_ano
     store.record(chat(fingerprint=chat_fingerprint("e", "m", two), context=4096))
     assert store.lookup("chat", "e/m", chat_fingerprint("e", "m", two), 4096) is not None
     assert store.lookup("chat", "e/m", chat_fingerprint("e", "m", three), 4096) is None
+
+
+def test_forget_only_contaminated_context(tmp_path):
+    path = tmp_path / "ledger.json"
+    store = FootprintStore(path)
+    store.record(chat(context=4096))
+    store.record(chat(context=8192))
+    assert store.forget("chat", "e/m", 8192) == 1
+    restored = FootprintStore(path)
+    assert restored.lookup("chat", "e/m", "fp", 8192) is None
+    assert restored.lookup("chat", "e/m", "fp", 4096).context == 4096

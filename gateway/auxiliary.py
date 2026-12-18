@@ -19,11 +19,12 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+import psutil
 from fastapi import HTTPException
 
 from . import aux_llama, decisions
 from .core import finish_cleanup, identity
-from .footprint_recorder import process_resident_bytes
+from .footprint_recorder import tree_bytes
 from .footprints import (
     CHAT,
     Footprint,
@@ -480,6 +481,12 @@ class Auxiliary:
                     "eligible": reason == "ok",
                     "reason": reason,
                 }
+            if fp.source == "measured" and "load_bytes" in service.models[model]:
+                raw = self.store.lookup(service.name, model, self.aux_fp(service.name, model))
+                extra["budget_applied"] = bool(
+                    raw
+                    and (raw.steady_bytes < fp.steady_bytes or raw.request_bytes < fp.request_bytes)
+                )
             view[model] = {
                 **extra,
                 "source": fp.source,
@@ -749,6 +756,7 @@ class Auxiliary:
 
     def _clear_worker(self, service):
         service.leader = None
+        service.steady = service.hwm = 0
         service.port = None
         service.process = None
         service.model = None
@@ -758,21 +766,40 @@ class Auxiliary:
 
     # -- measurement of the workers themselves ----------------------------------------
 
+    @staticmethod
+    def _worker_memory(service):
+        """Use the same host and GPU counters for auxiliary exclusion and admission."""
+        process = service.process
+        if process is None or process.returncode is not None:
+            return 0, 0
+        pid = process.pid
+        if service.leader and identity(pid) != service.leader:
+            return 0, 0
+        pids = {pid}
+        if service.name == "decisions":
+            # Launchers can leave the actual GPU worker several levels below the leader.
+            try:
+                for child in psutil.Process(pid).children(recursive=True):
+                    try:
+                        if os.getsid(child.pid) == pid:
+                            pids.add(child.pid)
+                    except OSError:
+                        continue
+            except psutil.Error:
+                pass
+        resident, gpu = tree_bytes(pids)
+        return resident + gpu, max(resident, worker_hwm_bytes(pid)) + gpu
+
     def resident_bytes(self):
-        """Resident memory of all live workers (used to keep it out of the chat record)."""
-        return sum(
-            process_resident_bytes(s.process.pid)
-            for s in self.services.values()
-            if s.process is not None and s.process.returncode is None
-        )
+        """Live bytes to exclude from chat, never a historical peak or budget."""
+        return sum(self._worker_memory(s)[0] for s in self.services.values())
 
     def _record_worker(self, service, model, spec):
-        pid = service.process.pid
-        steady = process_resident_bytes(pid)
+        steady, peak = self._worker_memory(service)
         if steady <= 0:
             return
         service.steady = steady
-        service.hwm = max(worker_hwm_bytes(pid), steady)
+        service.hwm = peak
         self._remember(
             Footprint(
                 service.name,
@@ -802,7 +829,7 @@ class Auxiliary:
         if process is None or model is None or service.steady <= 0:
             return
         service.requests_seen += 1
-        hwm = worker_hwm_bytes(process.pid)
+        _, hwm = self._worker_memory(service)
         if hwm <= 0:
             return
         extra = max(0, hwm - service.steady)

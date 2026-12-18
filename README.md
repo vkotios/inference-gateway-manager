@@ -198,3 +198,10 @@ Tests use disposable fixture servers, not simulated model benchmarks. Real engin
 ## Prior art
 
 [llama-swap](https://github.com/mostlygeek/llama-swap) and [llamactl](https://github.com/lordmathis/llamactl) were investigated for swapping/proxying engines. Their process-based proxy patterns informed the design, but no upstream code was copied. This implementation adds explicit engine-then-model control, PID-identity teardown and a small host dashboard. Engine licenses and model licenses remain independent of this project's MIT license.
+
+
+### Correcting a contaminated chat memory measurement
+
+The gateway tracks resident pages and driver-reported GTT allocations for live auxiliary workers, including decision processes under launchers. Chat accounting excludes their live contribution. Admission still respects measured peaks, administrator minimums and the separate available-memory check.
+
+Earlier peaks remain in the ledger. If a peak includes another process, back up the ledger, unload the affected chat model and send an authenticated POST to `/api/footprints/forget` with e.g. `{"kind":"chat","key":"engine/model","context":524288}`. This removes measured records at that context across launch fingerprints for that key. Omitting context retains the original whole-key behavior. Reload the affected context alone and let it settle before checking combinations. Keep genuine request peaks.

@@ -204,3 +204,50 @@ def test_the_record_note_says_which_slot_count_it_was_measured_at(tmp_path):
     clock2.now = 31
     tracker2.tick()
     assert "slots=" not in store2.lookup("chat", "e/m", "fp", 4096).note
+
+
+def test_decision_tree_charged_once_to_auxiliary(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from gateway import auxiliary as mod
+
+    service = mod.Service("decisions", {})
+    service.process = SimpleNamespace(pid=20, returncode=None)
+    service.leader = (20, 1)
+    aux = object.__new__(mod.Auxiliary)
+    aux.services = {"decisions": service}
+    monkeypatch.setattr(mod, "identity", lambda pid: (pid, 1))
+    children = [SimpleNamespace(pid=p) for p in (21, 22)]
+    monkeypatch.setattr(
+        mod.psutil, "Process", lambda pid: SimpleNamespace(children=lambda recursive: children)
+    )
+    monkeypatch.setattr(mod.os, "getsid", lambda pid: 20 if pid == 21 else 22)
+    monkeypatch.setattr(mod, "worker_hwm_bytes", lambda pid: 1)
+
+    def measure(pids):
+        assert pids == {20, 21}
+        return 11 * GIB, 22 * GIB
+
+    monkeypatch.setattr(mod, "tree_bytes", measure)
+    used = {"v": 10 * GIB}
+    service.process.returncode = 0
+    tracker, store, clock = make(tmp_path, used, {"v": (GIB, 40 * GIB)}, aux.resident_bytes)
+    tracker.begin_load("e/m", "fp", 262144)
+    tracker.start()
+    service.process.returncode = None
+    used["v"] += 74 * GIB
+    clock.now = 31
+    tracker.tick()
+    assert aux.resident_bytes() == 33 * GIB
+    assert store.lookup("chat", "e/m", "fp", 262144).peak_bytes == 41 * GIB
+    service.leader = (20, 2)
+    assert aux.resident_bytes() == 0
+
+
+def test_unchanged_mapped_auxiliary_does_not_reduce_chat_delta(tmp_path):
+    used = {"v": 10 * GIB}
+    tracker, _, _ = make(tmp_path, used, {"v": (0, 0)}, lambda: 15 * GIB)
+    tracker.begin_load("e/m", "fp", 4096)
+    tracker.start()
+    used["v"] += 40 * GIB
+    assert tracker.sample_once() == (40 * GIB, 0)
