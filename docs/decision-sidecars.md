@@ -60,15 +60,23 @@ the worker. A decision result should never grant permissions on its own.
 
 ## Select a context at load time
 
-The profile's `context` is its default and remains the only choice for existing configurations. To enable additional sizes, add `context_options` inside that model. For example, a profile with a default of 4096 might also offer this smaller size after testing its budget.
+The profile's `context` is its default and remains the only choice for existing configurations. To enable additional sizes, add `context_options` inside that model. This example for `auxiliary.decisions.models` adds a 2048-token option to Joey. Verify the paths and memory budgets on your host.
 
 ```json
-"context_options": [
-  {"context": 2048, "load_bytes": 3000000000, "request_bytes": 1500000000}
-]
+{
+  "joey": {
+    "backend": "llama_server", "plane": "cpu", "threads": 8,
+    "runner": "/opt/decision/llama-server", "path": "/models/joey-1-Q4_K_M.gguf",
+    "upstream_model": "joey-1", "context": 4096, "max_options": 10,
+    "load_bytes": 3000000000, "request_bytes": 1500000000,
+    "context_options": [
+      {"context": 2048, "load_bytes": 3000000000, "request_bytes": 1500000000}
+    ]
+  }
+}
 ```
 
-Use unique integer sizes from 128 through 131072. Set both memory floors for every additional size. Test the intended state, questions and media together. The backbone's metadata alone cannot establish a working prompt size. The llama.cpp runner also sets batch and physical batch to the selected context.
+Each additional size must be a unique integer from 128 through 131072 and must differ from the default `context`. Set both memory floors for every additional size. Test the intended state and questions together. The backbone's metadata alone cannot establish a working prompt size. The llama.cpp runner also sets batch and physical batch to the selected context.
 
 Select the size in Decisions before loading, or POST `{"model":"joey","context":2048}` to `/api/services/decisions/load` with the control credential. Omit context for the default on a fresh load. Unload first to change a running worker. The usual restore policy remembers the selection and skips automatic restore if the size is removed.
 

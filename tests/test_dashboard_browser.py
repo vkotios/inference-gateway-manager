@@ -922,14 +922,31 @@ async def test_decision_context_survives_poll_and_controls_load(browser_page, li
 
     async def services(route):
         await route.fulfill(
-            json={"decisions": {"enabled": True, "models": ["demo"], "footprints": {"demo": info}}}
+            json={
+                "decisions": {
+                    "enabled": True,
+                    "models": ["demo"],
+                    "footprints": {"demo": info},
+                    "desired_model": "demo",
+                    "context": 2048,
+                    "suspended_reason": "over_budget",
+                }
+            }
         )
 
     await page.route("**/api/services", services)
     await login(page)
-    await page.get_by_label("Decisions model").select_option("demo")
+    await expect(page.get_by_label("Decisions model")).to_have_value("demo")
     context = page.get_by_label("Decision context")
     load = page.locator("#aux-decisions").get_by_role("button", name="Load", exact=True)
+    await expect(context).to_have_value("2048")
+    await page.set_viewport_size({"width": 650, "height": 800})
+    columns = await page.locator("#aux-decisions .controls").evaluate(
+        "el => getComputedStyle(el).gridTemplateColumns.split(' ').length"
+    )
+    assert columns == 3
+    await context.select_option("4096")
+    await page.evaluate("poll()")
     await expect(context).to_have_value("4096")
     await expect(load).to_be_disabled()
     await context.select_option("2048")

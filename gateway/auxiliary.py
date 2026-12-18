@@ -250,18 +250,21 @@ class Auxiliary:
             enabled = bool(entry.get("enabled"))
             if desired not in service.models:
                 desired = None
-            if name == "decisions" and desired and restorable:
+            size = None
+            if name == "decisions" and desired:
                 spec = service.models[desired]
                 size = entry.get("context", spec["context"])
-                if type(size) is int and size in decisions.profiles(spec):
-                    service.selected_context = size
-                else:
+                if type(size) is not int or size not in decisions.profiles(spec):
                     service.last_error = "Saved decision context is no longer configured"
                     desired = None
+                elif restorable:
+                    service.selected_context = size
             if restorable:
                 service.enabled, service.desired_model = enabled, desired
             elif enabled or desired:
                 service.previous = {"enabled": enabled, "desired_model": desired}
+                if desired and size is not None:
+                    service.previous["context"] = size
         # A crash from here on must be distinguishable from a clean stop.
         self._state = {
             "clean_shutdown": False,
@@ -547,7 +550,9 @@ class Auxiliary:
             result[name] = {
                 "enabled": service.enabled,
                 "model": service.model,
-                "context": service.selected_context if service.model else None,
+                "context": service.selected_context
+                if service.model or service.desired_model
+                else None,
                 "loaded": service.process is not None,
                 "busy": service.busy,
                 "models": list(service.models),
@@ -647,6 +652,8 @@ class Auxiliary:
                 raise
             # An explicit operator action sets the desired state and clears any restore block.
             service.desired_model = model
+            if name == "decisions":
+                service.previous = None
             service.suspended_reason = None
             self.blocked_reason = None
             self._save_state()

@@ -149,8 +149,15 @@ def test_decision_restore_pins_size_and_rejects_removed_option(tmp_path):
     svc.desired_model = "demo"
     svc.selected_context = 8192
     aux._save_state(clean_shutdown=True)
+    manual = Auxiliary(manager, dict(options, restore="never"))
+    previous = manual.get("decisions").previous
+    assert previous["desired_model"] == "demo" and previous["context"] == 8192
+    aux._save_state(clean_shutdown=True)
     restored = Auxiliary(manager, options)
     assert restored.get("decisions").spec("demo")["context"] == 8192
+    restored.get("decisions").suspended_reason = "over_budget"
+    restored._models_view = lambda service: {}
+    assert restored.view()["decisions"]["context"] == 8192
     restored._save_state(clean_shutdown=True)
     base.pop("context_options")
     missing = Auxiliary(manager, options).get("decisions")

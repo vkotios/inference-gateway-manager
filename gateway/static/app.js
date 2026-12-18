@@ -217,7 +217,8 @@ function showAuxServices(services) {
       option(select, model, model + detail);
     }
     if (item?.model) select.value = item.model;
-    else if ([...select.options].some(x => x.value === selected)) select.value = selected;
+    else if ((!part.context || selected) && [...select.options].some(x => x.value === selected)) select.value = selected;
+    else if (part.context) select.value = item?.desired_model || item?.previous?.desired_model || "";
     else if (item?.desired_model) select.value = item.desired_model;
     let text = !authenticated ? "Disconnected" : item?.busy ? "Processing" : item?.loaded ? `${item.enabled ? "Enabled" : "Disabled"} · Loaded: ${item.model}` : item?.enabled ? "Enabled; no model loaded" : "Disabled";
     if (authenticated && item) {
@@ -235,7 +236,9 @@ function showAuxServices(services) {
       const sizes = fp?.by_context || {};
       const keys = Object.keys(sizes);
       const keep = field.dataset.model === select.value && keys.includes(field.value);
-      const chosen = item?.loaded ? item.context : keep ? field.value : fp?.default_context;
+      const saved = item?.desired_model ? item : item?.previous;
+      const remembered = saved?.desired_model === select.value && keys.includes(String(saved.context));
+      const chosen = item?.loaded ? item.context : keep ? field.value : remembered ? saved.context : fp?.default_context;
       field.dataset.model = select.value;
       if (field.dataset.sizes !== keys.join(",")) {
         field.replaceChildren();
@@ -247,7 +250,7 @@ function showAuxServices(services) {
       const info = sizes[field.value];
       if (info) {
         item = {...item, footprints: {...item.footprints, [select.value]: {...fp, ...info}}};
-        if (!item.loaded && !info.eligible) text += " � " + info.reason.replaceAll("_", " ");
+        if (!item.loaded && !info.eligible) text += " · " + info.reason.replaceAll("_", " ");
       }
     }
     part.text.textContent = text;
