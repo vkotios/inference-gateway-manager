@@ -220,7 +220,7 @@ function showAuxServices(services) {
     }
     part.text.textContent = text;
     const fp = item?.footprints?.[select.value];
-    part.chip.textContent = authenticated && fp ? `${fmtGiB(fp.needs_bytes)} ${fp.calibrated ? "measured" : "estimated"}` : "";
+    part.chip.textContent = authenticated && fp ? `${fmtGiB(fp.needs_bytes)} ${fp.budget_applied ? "budgeted" : fp.calibrated ? "measured" : "estimated"}` : "";
     part.main.textContent = item?.loaded ? "Unload" : "Load";
     part.main.disabled = !authenticated || auxBusy || !item || !!item.busy || (!item.loaded && (!item.enabled || !select.value || fp?.eligible === false));
     part.main.title = item && !item.loaded && !item.enabled ? "Enable the service first" : "";

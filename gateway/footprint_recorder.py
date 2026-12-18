@@ -125,7 +125,9 @@ class FootprintTracker:
     def begin_load(self, key, fingerprint, context, slots=None):
         """Capture the baseline immediately before an engine launches. ``slots`` only labels the record."""
         try:
-            baseline = max(0, self.sample_used() - self.aux_resident())
+            # Keep this signed: mapped pages may exceed MemTotal - MemAvailable.
+            # Only the change in auxiliary bytes should affect the chat delta.
+            baseline = self.sample_used() - self.aux_resident()
         except (OSError, ValueError):
             baseline = None
         self.pending = {

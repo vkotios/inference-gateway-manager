@@ -122,6 +122,7 @@ class FootprintForget(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: StrictStr
     key: StrictStr
+    context: StrictInt | None = Field(default=None, gt=0)
 
 
 class FootprintCalibrate(BaseModel):
@@ -907,7 +908,7 @@ def create_app(config, admin_key, inference_key, state_dir):
 
     @app.post("/api/footprints/forget")
     async def footprint_forget(payload: FootprintForget):
-        return {"removed": store.forget(payload.kind, payload.key)}
+        return {"removed": store.forget(payload.kind, payload.key, payload.context)}
 
     @app.post("/api/footprints/calibrate")
     async def footprint_calibrate(payload: FootprintCalibrate):

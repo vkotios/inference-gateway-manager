@@ -187,8 +187,12 @@ class FootprintStore:
         self._save()
         return footprint
 
-    def forget(self, kind, key):
-        removed = [i for i in self.records if i[0] == kind and i[1] == key]
+    def forget(self, kind, key, context=None):
+        removed = [
+            i
+            for i in self.records
+            if i[0] == kind and i[1] == key and (context is None or i[3] == context)
+        ]
         for ident in removed:
             del self.records[ident]
         if removed:
