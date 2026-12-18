@@ -36,19 +36,33 @@ swapon --show
 journalctl -k -b --no-pager | grep -Ei 'gttsize.*deprecated|GTT memory ready|oom-kill|GPU reset|ring .*timeout'
 ```
 
-For a live process, set `pid` to its numeric PID and repeat for the chat and decision workers. These commands assume cgroup v2 mounted at `/sys/fs/cgroup`.
+Set `pid` to the live worker PID and `gateway_pid` to the IGM service PID. For a user service, get the latter with `systemctl --user show -p MainPID --value inference-gateway-manager.service`. Omit `--user` for a system service. Repeat for the chat and decision workers. Run from the host with cgroup v2 mounted at `/sys/fs/cgroup`.
 
 ```sh
 grep -E '^(State|VmRSS):' "/proc/$pid/status"
 grep '^Pss:' "/proc/$pid/smaps_rollup"
 grep -HE '^drm-(client-id|resident-gtt|memory-gtt):' /proc/"$pid"/fdinfo/*
-cg=$(awk -F: '$1 == "0" {print $3}' "/proc/$pid/cgroup")
-if [ -n "$cg" ]; then
-    for counter in current high max events; do
-        grep -H . "/sys/fs/cgroup$cg/memory.$counter"
+for target in "$pid" "$gateway_pid"; do
+    cg=$(grep '^0::' "/proc/$target/cgroup") || { echo "Cannot read cgroup v2 for PID $target" >&2; continue; }
+    cg=${cg#0::}
+    case "$cg" in
+        /*) printf 'PID %s cgroup %s\n' "$target" "$cg" ;;
+        *) echo "No cgroup v2 path for PID $target" >&2; continue ;;
+    esac
+    while :; do
+        for counter in current high max events; do
+            file="/sys/fs/cgroup${cg%/}/memory.$counter"
+            if [ "$cg" = / ] && [ ! -e "$file" ]; then continue; fi
+            grep -H . "$file"
+        done
+        [ "$cg" = / ] && break
+        cg=${cg%/*}
+        cg=${cg:-/}
     done
-fi
+done
 ```
+
+A worker can show `memory.max=max` while a parent limits the whole group. Compare each finite limit with usage at that same level, including sibling workloads. Check changes in `memory.events` during the switch. The hierarchy root may omit memory counters. Treat unreadable levels as unknown.
 
 The [device GTT counter](https://docs.kernel.org/gpu/amdgpu/driver-misc.html#mem-info-gtt-used) covers all clients and uses bytes. Compare its change against baseline. For [DRM process statistics](https://docs.kernel.org/gpu/drm-usage-stats.html), count each client once per device. The AMD fields `drm-memory-gtt` and `drm-resident-gtt` are aliases. Missing entries during exit mean attribution is unavailable. Neither the device total nor [cgroup memory.current](https://docs.kernel.org/admin-guide/cgroup-v2.html) alone measures one model.
 

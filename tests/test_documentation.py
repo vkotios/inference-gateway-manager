@@ -4,6 +4,7 @@ import ast
 import json
 import re
 import struct
+import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +15,42 @@ import pytest
 from gateway.app import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_amd_probe_reports_parent_limits_for_worker_and_gateway(tmp_path):
+    doc = (ROOT / "docs/amd-worker-memory.md").read_text()
+    (probe,) = [s for s in re.findall(r"```sh\n(.*?)```", doc, re.S) if "/cgroup" in s]
+    probe = probe.replace("/proc/", "./proc/").replace("/sys/fs/cgroup", "./groups")
+    for pid, leaf, limit in [
+        (101, "user.slice/worker:scope", 1000),
+        (202, "system.slice/igm", 2000),
+    ]:
+        proc = tmp_path / "proc" / str(pid)
+        (proc / "fdinfo").mkdir(parents=True)
+        (proc / "status").write_text("State: S\n")
+        (proc / "smaps_rollup").write_text("Pss: 99 kB\n")
+        (proc / "fdinfo/3").write_text("drm-client-id: 1\n")
+        (proc / "cgroup").write_text(f"0::/{leaf}\n")
+        group = tmp_path / "groups" / leaf
+        group.mkdir(parents=True)
+        for path in (group, group.parent):
+            (path / "memory.current").write_text("900\n")
+            (path / "memory.high").write_text("max\n")
+            (path / "memory.max").write_text("max\n" if path == group else f"{limit}\n")
+            (path / "memory.events").write_text("oom 0\n")
+    result = subprocess.run(
+        ["sh", "-c", "pid=101; gateway_pid=202; " + probe],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=5,
+    )
+    assert not result.stderr
+    assert "user.slice/worker:scope/memory.max:max" in result.stdout
+    assert "user.slice/memory.max:1000" in result.stdout
+    assert "system.slice/igm/memory.max:max" in result.stdout
+    assert "system.slice/memory.max:2000" in result.stdout
 
 
 def test_new_documentation_links_resolve():
