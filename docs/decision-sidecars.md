@@ -57,3 +57,27 @@ calls leave the worker alone. An interrupted active request stops the worker to
 end non-cancellable computation. Reload it if automatic restore is off.
 Decision traffic does not consume chat slots. Chat loads may drain and suspend
 the worker. A decision result should never grant permissions on its own.
+
+## Select a context at load time
+
+The profile's `context` is its default and remains the only choice for existing configurations. To enable additional sizes, add `context_options` inside that model. This example for `auxiliary.decisions.models` adds a 2048-token option to Joey. Verify the paths and memory budgets on your host.
+
+```json
+{
+  "joey": {
+    "backend": "llama_server", "plane": "cpu", "threads": 8,
+    "runner": "/opt/decision/llama-server", "path": "/models/joey-1-Q4_K_M.gguf",
+    "upstream_model": "joey-1", "context": 4096, "max_options": 10,
+    "load_bytes": 3000000000, "request_bytes": 1500000000,
+    "context_options": [
+      {"context": 2048, "load_bytes": 3000000000, "request_bytes": 1500000000}
+    ]
+  }
+}
+```
+
+Each additional size must be a unique integer from 128 through 131072 and must differ from the default `context`. Set both memory floors for every additional size. Test the intended state and questions together. The backbone's metadata alone cannot establish a working prompt size. The llama.cpp runner also sets batch and physical batch to the selected context.
+
+Select the size in Decisions before loading, or POST `{"model":"joey","context":2048}` to `/api/services/decisions/load` with the control credential. Omit context for the default on a fresh load. Unload first to change a running worker. The usual restore policy remembers the selection and skips automatic restore if the size is removed.
+
+Inspect `decisions.footprints[model].by_context` on `GET /api/services` for each size's estimated fit. Admission rechecks the selected size and current memory at load. `GET /v1/systemone/models` lists `contexts` and `default_context`. The active profile's `capabilities.max_context` reports its loaded size.

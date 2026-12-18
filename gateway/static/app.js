@@ -172,6 +172,16 @@ function auxControl(name) {
   const select = document.createElement("select"); select.setAttribute("aria-label", title + " model"); label.append(select);
   const main = document.createElement("button"); main.type = "button";
   controls.append(label, main);
+  let context;
+  if (name === "decisions") {
+    const field = document.createElement("label");
+    field.append("Context (tokens)");
+    context = document.createElement("select");
+    context.setAttribute("aria-label", "Decision context");
+    context.onchange = () => showAuxServices(auxState);
+    field.append(context);
+    controls.insertBefore(field, main);
+  }
   const status = document.createElement("div"); status.className = "auxstatus";
   const text = document.createElement("span");
   const chip = document.createElement("span"); chip.className = "chip";
@@ -185,10 +195,10 @@ function auxControl(name) {
     catch (error) { notice(error.message); }
     finally { auxBusy = false; await poll(); }
   };
-  main.onclick = () => { const item = auxState?.[name]; if (item?.loaded) run("unload", {}); else run("load", {model: select.value}); };
+  main.onclick = () => { const item = auxState?.[name]; if (item?.loaded) run("unload", {}); else run("load", {model: select.value, ...(context?.value ? {context: Number(context.value)} : {})}); };
   toggle.onclick = () => run(auxState?.[name]?.enabled ? "disable" : "enable", {});
   select.onchange = () => showAuxServices(auxState);
-  return {row, title, select, main, text, chip, toggle};
+  return {row, title, select, main, text, chip, toggle, context};
 }
 function showAuxServices(services) {
   auxState = services;
@@ -198,15 +208,17 @@ function showAuxServices(services) {
     if (name === "decisions" && !services?.decisions && !auxParts[name]) continue;
     let part = auxParts[name];
     if (!part) { part = auxParts[name] = auxControl(name); root.append(part.row); }
-    const item = services?.[name], select = part.select;
+    let item = services?.[name];
+    const select = part.select;
     const selected = select.value; select.replaceChildren(); option(select, "", "Choose model");
     for (const model of item?.models || []) {
       const info = item.footprints?.[model];
-      const detail = info?.plane ? " · " + info.plane.toUpperCase() + (info.eligible ? "" : " · " + info.reason.replaceAll("_", " ")) : "";
+      const detail = info?.plane ? " · " + info.plane.toUpperCase() + (info.eligible || Object.values(info.by_context || {}).some(x => x.eligible) ? "" : " · " + info.reason.replaceAll("_", " ")) : "";
       option(select, model, model + detail);
     }
-    if ([...select.options].some(x => x.value === selected)) select.value = selected;
-    else if (item?.model) select.value = item.model;
+    if (item?.model) select.value = item.model;
+    else if ((!part.context || selected) && [...select.options].some(x => x.value === selected)) select.value = selected;
+    else if (part.context) select.value = item?.desired_model || item?.previous?.desired_model || "";
     else if (item?.desired_model) select.value = item.desired_model;
     let text = !authenticated ? "Disconnected" : item?.busy ? "Processing" : item?.loaded ? `${item.enabled ? "Enabled" : "Disabled"} · Loaded: ${item.model}` : item?.enabled ? "Enabled; no model loaded" : "Disabled";
     if (authenticated && item) {
@@ -217,6 +229,29 @@ function showAuxServices(services) {
       }
       if (item.restore?.blocked) text += ` · Automatic restore off: ${item.restore.blocked}`;
       if (item.last_error && !item.loaded) text += ` · Last restore attempt: ${item.last_error}`;
+    }
+    if (part.context) {
+      const fp = item?.footprints?.[select.value];
+      const field = part.context;
+      const sizes = fp?.by_context || {};
+      const keys = Object.keys(sizes);
+      const keep = field.dataset.model === select.value && keys.includes(field.value);
+      const saved = item?.desired_model ? item : item?.previous;
+      const remembered = saved?.desired_model === select.value && keys.includes(String(saved.context));
+      const chosen = item?.loaded ? item.context : keep ? field.value : remembered ? saved.context : fp?.default_context;
+      field.dataset.model = select.value;
+      if (field.dataset.sizes !== keys.join(",")) {
+        field.replaceChildren();
+        for (const size of keys) option(field, size, Number(size).toLocaleString());
+        field.dataset.sizes = keys.join(",");
+      }
+      field.value = String(chosen);
+      field.disabled = !authenticated || auxBusy || !!item?.loaded || keys.length < 2;
+      const info = sizes[field.value];
+      if (info) {
+        item = {...item, footprints: {...item.footprints, [select.value]: {...fp, ...info}}};
+        if (!item.loaded && !info.eligible) text += " · " + info.reason.replaceAll("_", " ");
+      }
     }
     part.text.textContent = text;
     const fp = item?.footprints?.[select.value];

@@ -907,3 +907,54 @@ async def test_python_and_dashboard_use_the_same_slot_fit_cases(browser_page, li
                 {**case, "context": context},
             )
             assert actual == expected
+
+
+async def test_decision_context_survives_poll_and_controls_load(browser_page, live_gateway):
+    page = browser_page
+    api = await mocked_dashboard(page, live_gateway[0])
+    info = {
+        "default_context": 4096,
+        "by_context": {
+            "4096": {"eligible": False, "reason": "over_budget", "needs_bytes": 2**31},
+            "2048": {"eligible": True, "reason": "ok", "needs_bytes": 2**30},
+        },
+    }
+
+    async def services(route):
+        await route.fulfill(
+            json={
+                "decisions": {
+                    "enabled": True,
+                    "models": ["demo"],
+                    "footprints": {"demo": info},
+                    "desired_model": "demo",
+                    "context": 2048,
+                    "suspended_reason": "over_budget",
+                }
+            }
+        )
+
+    await page.route("**/api/services", services)
+    await login(page)
+    await expect(page.get_by_label("Decisions model")).to_have_value("demo")
+    context = page.get_by_label("Decision context")
+    load = page.locator("#aux-decisions").get_by_role("button", name="Load", exact=True)
+    await expect(context).to_have_value("2048")
+    await page.set_viewport_size({"width": 650, "height": 800})
+    columns = await page.locator("#aux-decisions .controls").evaluate(
+        "el => getComputedStyle(el).gridTemplateColumns.split(' ').length"
+    )
+    assert columns == 3
+    await context.select_option("4096")
+    await page.evaluate("poll()")
+    await expect(context).to_have_value("4096")
+    await expect(load).to_be_disabled()
+    await context.select_option("2048")
+    await page.evaluate("poll()")
+    await expect(context).to_have_value("2048")
+    await expect(load).to_be_enabled()
+    async with page.expect_response("**/api/services/decisions/load"):
+        await load.click()
+    assert [r[2] for r in api.requests if r[1] == "services/decisions/load"] == [
+        {"model": "demo", "context": 2048}
+    ]

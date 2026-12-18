@@ -162,7 +162,11 @@ class FootprintStore:
         if not candidates:
             return None
         candidates.sort(
-            key=lambda r: (r.source != "measured", r.context if r.context is not None else 0)
+            key=lambda r: (
+                r.source != "measured",
+                kind == "decisions" and r.context is None,
+                r.context if r.context is not None else 0,
+            )
         )
         return candidates[0]
 
@@ -205,7 +209,10 @@ class FootprintStore:
         rows = []
         for record in (*self.records.values(), *self.seeds):
             row = record.public()
-            expected = fingerprints.get((record.kind, record.key))
+            expected = fingerprints.get(
+                (record.kind, record.key, record.context),
+                fingerprints.get((record.kind, record.key)),
+            )
             row["stale"] = bool(
                 record.source == "measured"
                 and expected is not None
