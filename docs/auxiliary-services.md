@@ -48,6 +48,8 @@ Set the required load and request budgets from measurements with your model and 
 
 ## Memory, chat priority and footprints
 
+For AMD integrated GPUs, see [Diagnose memory peaks during worker switches](amd-worker-memory.md) before changing host limits or recalibrating a model.
+
 A **footprint** is the host memory a loaded model holds. The gateway keeps footprints for chat models and auxiliary models in `footprints.json` in its state directory. Whether a combination fits is computed only from these records: the sum of the loaded chat model and every loaded auxiliary model (each at its recorded peak, plus a request allowance) must not exceed total memory minus `minimum_free_bytes` and `host_baseline_bytes`. Total memory is capped by any visible cgroup limit; swap is excluded. A larger transcription model therefore automatically changes which chat models can run beside it, and the other way round.
 
 Rules:
