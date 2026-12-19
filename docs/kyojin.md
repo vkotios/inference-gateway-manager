@@ -9,7 +9,8 @@ The initial entry runs Kyojin's `tools/qwen/serve.py` with a Qwen3.8-Flash-Next 
 - Engine ID: `kyojin`; model ID: `qwen3.8-flash-next-kyojin`.
 - Loopback backend: `http://127.0.0.1:8082`.
 - Readiness: `/health` returns 503 during loading and 200 after warm-up.
-- Occupancy: `probe: slots`, using `/slots` and boolean `is_processing`.
+- The Qwen server uses `--sessions {slots}` with a shared `--ctx {slots_x_context}` cache. Use `pooled_slot_probe: true` only when `/slots` returns one row for the whole pool. IGM divides that capacity by the session count for discovery and counts active gateway requests. An unexplained busy pool blocks admission. Keep the backend private.
+- With multiple Qwen sessions, the installed server can reject requests disabling speculation or prompt caching. Verify output quality with your cache precision. The MiMo worker has a separate launch contract.
 - Example settings: 32K context, int8 KV cache, MTP policy with four draft tokens, one session, vision disabled. These are configurable settings, not a universal capacity or quality claim.
 - Chat and raw completions use `/v1/chat/completions` and `/v1/completions`. Kyojin's Qwen server does not provide `/v1/responses` or `/v1/messages`; IGM does not translate those APIs.
 

@@ -17,14 +17,14 @@ A small Linux control plane for **llama.cpp, Strata, Kyojin, DwarfStar (ds4), Gu
 - Stops the previous engine, including tracked container children, and verifies native process exit before launching the next.
 - PID/start-time identity plus Linux pidfds prevent signals being redirected by PID reuse.
 - Refuses ordinary switches while work is active or native slot occupancy is unknown. Force is explicit and cancels inference or an in-progress model load.
-- Single admitted inference request; competitors get HTTP 409 rather than an invisible queue.
+- Admit one chat request per available slot and show waiting requests on the dashboard.
 - Tracks requests, processing state, CPU, RAM pressure and Linux DRM GPU utilization/memory/temperature.
 - Separate control and inference credentials. No credentials, argv or filesystem paths in the public catalog.
 - Validated context and reasoning defaults through the GUI/API, password login with remembered browsers, and registration from existing host model files. See [controls and remote MCP](docs/features.md).
 - An optional [maintenance lease](docs/maintenance-lease.md) lets a co-located job runner pause model loads while it uses the host's shared memory, with an operator override.
 - Optional [engine updates and rollback](docs/engine-updates.md): check installed/upstream revisions, stage a selected version, explicitly verify a designated model and retain the previous version for rollback. Problem reports are reviewable GitHub drafts.
 - [Generation metrics](docs/generation-metrics.md) report generation and prefill tokens/s, live and for the last request, in `/api/status` and on the dashboard.
-- [Chat admission](docs/admission.md): a model with several chat slots queues extra requests instead of refusing them, serves `X-IGM-Priority: interactive` before `batch`, can keep a calendar-driven number of slots free for interactive use, and shows the queue on the dashboard with operator pause, drop and abort. Single-slot models keep the immediate `409`.
+- [Chat admission](docs/admission.md): each model queues extra requests by default, serves `X-IGM-Priority: interactive` before `batch`, can keep a calendar-driven number of slots free for interactive use, and shows the queue on the dashboard with operator pause, drop and abort.
 - Optional CPU [transcription and embeddings](docs/auxiliary-services.md) (`/v1/audio/transcriptions`, `/v1/embeddings`) run beside the chat model whenever the recorded memory footprints of everything loaded fit. The chat model always has priority: loading one unloads only the services that no longer fit. Footprints are recorded automatically and can be calibrated from the dashboard; a chat model with no recorded footprint unloads the services. Services never load by themselves unless you opt in to guarded restore.
 - Unknown counters remain null. RAM pressure is total minus available, **not model RSS**. Unified GPU memory counters may overlap RAM.
 
@@ -34,7 +34,7 @@ A small Linux control plane for **llama.cpp, Strata, Kyojin, DwarfStar (ds4), Gu
 - **Client machine:** Windows, macOS or Linux; needs only an OpenAI-compatible client or HTTP-capable agent. All configured models share `http://GATEWAY_HOST:9000/v1` and the inference credential.
 - **Trusted controller:** calls `http://GATEWAY_HOST:9000/api/...` with the control credential to discover, select, load and unload models. Ordinary workers should receive only the inference key.
 
-`/` is the dashboard. `/v1` is an **API base URL, not a web page**; a browser GET can return 404. Test `/v1/models` with a Bearer header instead. Registering a model in a client does not load it; load through the dashboard or controller first. Exactly one inference request is admitted at a time, with no invisible queue.
+`/` is the dashboard. `/v1` is an **API base URL, not a web page**; a browser GET can return 404. Test `/v1/models` with a Bearer header instead. Registering a model in a client does not load it; load through the dashboard or controller first. Chat requests use the available slots and wait in a bounded queue by default.
 
 For a walkthrough, Windows credentials, a smoke test and status-code troubleshooting, see [client setup](docs/clients.md). For multiple agents, see [orchestration](docs/orchestration.md). Environment variables are a credential convention, not an automatic integration.
 
@@ -138,7 +138,8 @@ Authenticate `/api/*` with the control credential using the `Authorization` head
 | GET | `/api/engines` | Sanitized engine/model catalog |
 | GET | `/api/telemetry` | Real host counters |
 | POST | `/api/engine` | `{"engine":"strata","force":false}`; stops old engine; does not load a model |
-| POST | `/api/model` | `{"model":"qwen3.8-flash-next","force":false}`; optional `engine`, `context`, `reasoning` select validated settings |
+| GET | `/api/model/slots` | [Preview slot counts and memory estimates](docs/features.md#slot-preview) without loading the model |
+| POST | `/api/model` | `{"model":"qwen3.8-flash-next","force":false}`; optional `engine`, `context`, `slots`, `reasoning` select validated settings |
 | GET | `/api/model-files` | Browse administrator-approved model roots (control only) |
 | POST | `/api/models/inspect`, `/api/models` | Inspect existing artifacts, then save a reviewed registration |
 | POST | `/api/unload` | `{"force":false}`; stops engine, retains engine selection |
@@ -152,7 +153,7 @@ Authenticate `/api/*` with the control credential using the `Authorization` head
 | POST | `/v1/completions`, `/v1/responses`, `/v1/messages` | Passed through only if the selected backend implements them |
 | POST | `/v1/embeddings`, `/v1/audio/transcriptions` | OpenAI-compatible CPU services; need an enabled, loaded service model (inference key) |
 
-Add `X-Client-Name` to label requests. Model IDs must match the currently loaded gateway model. Selecting a model in a coding client's picker **does not automatically switch the engine**. The optional MCP controller or an HTTP controller calls control APIs first. Controllers can send `X-IGM-Selection-ID` from status/load to refuse stale settings. HTTP 409 means busy/invalid lifecycle (including unknown native occupancy on a non-force stop); inference uses 503 for unknown occupancy, and startup or shutdown failures also use 503; 401/403 means credential/role rejection. Startup may take several minutes; `/api/status` remains available while loading. A force-cancelled loader receives 409 and unload retains the selected engine without a startup-error message. Inference JSON must contain finite numbers and at most 128 nesting levels (invalid payloads return 400).
+Add `X-Client-Name` to label requests. Model IDs must match the currently loaded gateway model. Selecting a model in a coding client's picker **does not automatically switch the engine**. The optional MCP controller or an HTTP controller calls control APIs first. Controllers can send `X-IGM-Selection-ID` from status/load to refuse stale settings. Chat queues by default even with one slot. On HTTP 429, respect `Retry-After` (see [chat admission](docs/admission.md)). HTTP 409 means busy/invalid lifecycle (including unknown native occupancy on a non-force stop); inference uses 503 for unknown occupancy, and startup or shutdown failures also use 503; 401/403 means credential/role rejection. Startup may take several minutes; `/api/status` remains available while loading. A force-cancelled loader receives 409 and unload retains the selected engine without a startup-error message. Inference JSON must contain finite numbers and at most 128 nesting levels (invalid payloads return 400).
 
 llama.cpp, Strata, Kyojin, Gufo, Halogen, Halogen Flash and Talus use native `/slots` in addition to tracked requests. DwarfStar (ds4), Lucebox, ds4a and Strixite use `probe: gateway_only`: processing is measured at this proxy, **not native slot telemetry**. Direct loopback callers bypass that measurement and must not be used. Never label this mode as verified native idle. An unmanaged native engine blocks loading; reconcile its supervisor/process externally rather than silently killing unrelated work. Native matchers detect conflicts, not ownership; use distinctive argv tokens for Python/module launches (for example `serve.server` for Strata). The manager owns its launched process, descendants and session members. Detached container-exec children must inherit `IGM_ENGINE_RUN_ID`; forward it explicitly with an administrator-configured argv argument such as `"IGM_ENGINE_RUN_ID={launch_id}"` to the container environment. A native match alone never authorizes signalling. Unreadable or missing ownership tags fail closed; check container permissions before relying on teardown.
 

@@ -55,6 +55,34 @@ def test_non_control_reasoning_options_keep_default_effort():
 
 
 @pytest.mark.asyncio
+async def test_shared_cache_probe_reports_per_session_capacity(tmp_path):
+    m = Manager({"engines": {"one": {"models": {}}}}, tmp_path)
+    await m.http.aclose()
+    row = {"is_processing": False, "n_ctx": 131072}
+    m.http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=[row]))
+    )
+    m.engine, m.model, m.phase = "one", "fixture", "ready"
+    m.active_spec = {
+        "base_url": "http://127.0.0.1:8080",
+        "pooled_slot_probe": True,
+        "chat_slots": 4,
+    }
+    m.active_settings = {}
+    try:
+        assert await m.native_slots() == (0, 4)
+        assert m.active_settings["context"] == 32768
+        row["is_processing"] = True
+        assert await m.native_slots() == (4, 4)
+        m.active["managed"] = {}
+        assert await m.native_slots() == (1, 4)
+    finally:
+        m.active.clear()
+        m.model = None
+        await m.close()
+
+
+@pytest.mark.asyncio
 async def test_old_slot_probe_cannot_overwrite_new_model_context(tmp_path):
     m = Manager({"engines": {"one": {"models": {}}}}, tmp_path)
     entered, release = asyncio.Event(), asyncio.Event()
@@ -532,6 +560,7 @@ def test_slot_limits_default_to_fixed_at_chat_slots_and_appear_in_the_summary(tm
         ),
         ({"chat_slots": 5}, "slot range"),
         ({"chat_slots": 0}, "chat_slots"),
+        ({"slot_limits": {"min": 1, "max": 65, "presets": [1], "adjustable": True}}, "64 choices"),
         ({"slot_limits": {"min": 2, "max": 4, "presets": [2], "adjustable": True}}, "slot range"),
         ({"slot_limits": {"min": 1, "max": 4, "presets": [1, 9], "adjustable": True}}, "presets"),
         ({"slot_limits": {"min": 1, "max": 4, "presets": [1], "adjustable": "yes"}}, "slot limits"),
@@ -720,13 +749,17 @@ async def test_chat_capacity_and_the_broker_follow_the_selected_slots(tmp_path):
                 "/api/model", json={"engine": "one", "model": "fixture", "slots": 3}
             )
             assert three.json()["chat_slots"]["total"] == 3
+            target = {"engine": "one", "model": "fixture", "context": 262144}
+            preview = (await client.get("/api/model/slots", params=target)).json()
+            assert preview["selected_slots"] == 3 and preview["context"] == 262144
+            assert any(o["slots"] == 1 and o["selectable"] for o in preview["options"])
             admission = (await client.get("/api/admission")).json()
             assert admission["mode"] == "queued" and admission["slots_total"] == 3
             assert admission["reserved_now"] == 1  # the configured reservation, within 3 slots
             one = await client.post("/api/model", json={"model": "fixture", "slots": 1})
             assert one.json()["chat_slots"]["total"] == 1
             admission = (await client.get("/api/admission")).json()
-            assert admission["mode"] == "single" and admission["slots_total"] == 1
+            assert admission["mode"] == "queued" and admission["slots_total"] == 1
             assert admission["reserved_now"] == 0  # a single slot is never reserved away
     finally:
         await manager.close()

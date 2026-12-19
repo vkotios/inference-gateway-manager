@@ -276,6 +276,8 @@ def validate(config):
             if "{" in profile["argv"][0] or "}" in profile["argv"][0]:
                 raise ValueError("Profile executable must be administrator owned and fixed")
             validate_runtime(profile)
+        if "admission" in engine:
+            validate_admission(engine["admission"])
         for model, spec in engine["models"].items():
             if model in seen or not re.fullmatch(r"[a-zA-Z0-9_.-]+", model):
                 raise ValueError("Model IDs must be unique safe identifiers")
@@ -332,6 +334,10 @@ def validate_runtime(spec):
         or not all(isinstance(arg, str) and arg and "\0" not in arg for arg in spec["argv"])
     ):
         raise ValueError("Model argv must be a nonempty string array")
+    if "pooled_slot_probe" in spec and (
+        type(spec["pooled_slot_probe"]) is not bool or spec.get("probe", "slots") != "slots"
+    ):
+        raise ValueError("pooled_slot_probe requires a boolean and the slots probe")
     if spec.get("probe", "slots") not in ("slots", "gateway_only"):
         raise ValueError("Unknown occupancy probe")
     if type(spec.get("chat_slots", 1)) is not int or spec.get("chat_slots", 1) < 1:

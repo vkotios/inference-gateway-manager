@@ -60,7 +60,7 @@ class Backend(httpx.AsyncBaseTransport):
 
 
 class Harness:
-    def __init__(self, tmp_path, slots=3, admission=None, top=None):
+    def __init__(self, tmp_path, slots=3, admission=None, top=None, engine=None):
         spec = {
             "base_url": "http://127.0.0.1:1",
             "probe": "gateway_only",
@@ -73,6 +73,8 @@ class Harness:
             "allowed_hosts": ["testserver"],
             "engines": {"one": {"models": {"fixture": spec}}},
         }
+        if engine is not None:
+            cfg["engines"]["one"]["admission"] = engine
         if top is not None:
             cfg["admission"] = top
         self.app = create_app(cfg, ADMIN, INFER, tmp_path)
@@ -169,15 +171,52 @@ async def test_more_requests_than_slots_queue_instead_of_409(harness):
 
 
 @pytest.mark.asyncio
-async def test_single_slot_load_keeps_the_409_refusal(harness):
+async def test_missing_native_probe_does_not_dispatch_a_waiter(harness, monkeypatch):
     h = harness(slots=1)
+    h.manager.spec()["probe"] = "slots"
+    native = (1, 1)
+
+    async def probe():
+        return native
+
+    monkeypatch.setattr(h.manager, "native_slots", probe)
+    pending = h.post()
+    await h.until(lambda: len(h.admission.queue) == 1)
+    native = None
+    await h.admin.get("/api/status")
+    h.admission.dispatch()
+    assert len(h.admission.queue) == 1
+    h.admission.capacity = await h.admission.reader()
+    h.admission.dispatch()
+    assert len(h.admission.queue) == 1 and not h.backend.bodies
+    native = (0, 1)
+    await h.until(lambda: len(h.backend.bodies) == 1)
+    h.backend.release()
+    assert (await pending).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_single_slot_queues_and_applies_engine_and_model_limits(harness):
+    h = harness(
+        slots=1,
+        top={"maxQueue": 5},
+        engine={"maxQueue": 1, "batchTimeoutS": 60},
+        admission={"batchTimeoutS": 30},
+    )
     first = h.post()
     await h.until(lambda: len(h.backend.bodies) == 1)
-    refused = await h.chat.post("/v1/chat/completions", json={"model": "fixture", "messages": []})
-    assert refused.status_code == 409
-    assert "chat slot is free" in refused.json()["detail"]
+    second = h.post()
+    await h.until(lambda: len(h.admission.queue) == 1)
+    refused = await h.post()
+    assert refused.status_code == 429 and int(refused.headers["retry-after"]) > 0
+    assert refused.headers["x-igm-code"] == "queue_full"
+    view = (await h.admin.get("/api/status")).json()["admission"]
+    assert view["config_settings"]["batchTimeoutS"] == 30
+    assert view["settings"]["maxQueue"] == 1
+    h.backend.release(0)
+    await h.until(lambda: len(h.backend.bodies) == 2)
     h.backend.release()
-    assert (await first).status_code == 200
+    assert (await first).status_code == (await second).status_code == 200
 
 
 @pytest.mark.asyncio
@@ -407,3 +446,60 @@ async def test_finished_requests_teach_the_run_history_used_for_borrowing(harnes
         h.backend.gates.clear()
     assert list(h.admission.history["orch/run-5"]) == [60, 60, 60]
     assert h.admission.expected_length(None, "orch/run-5", None) == (60, "history")
+
+
+@pytest.mark.asyncio
+async def test_waiter_fails_when_engine_exits(harness):
+    h = harness(slots=1)
+    h.post()
+    await h.until(lambda: len(h.backend.bodies) == 1)
+    pending = h.post()
+    await h.until(lambda: len(h.admission.queue) == 1)
+    h.manager.process.poll = lambda: 1
+    response = await asyncio.wait_for(pending, 3)
+    assert response.status_code == 503
+    assert response.headers["x-igm-code"] == "backend_exited"
+    assert not h.admission.queue and len(h.backend.bodies) == 1
+
+
+@pytest.mark.asyncio
+async def test_socket_disconnect_removes_queued_proxy_request(harness):
+    h = harness(slots=1)
+    h.post()
+    await h.until(lambda: len(h.backend.bodies) == 1)
+    inbound = asyncio.Queue()
+    inbound.put_nowait({"type": "http.request", "body": b'{"model":"fixture"}', "more_body": False})
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/chat/completions",
+        "query_string": b"",
+        "headers": [(b"host", b"testserver"), (b"authorization", ("Bearer " + INFER).encode())],
+    }
+    sent = asyncio.Queue()
+    task = asyncio.create_task(h.app(scope, inbound.get, sent.put))
+    h.tasks.append(task)
+    await h.until(lambda: len(h.admission.queue) == 1)
+    inbound.put_nowait({"type": "http.disconnect"})
+    await asyncio.wait_for(task, 2)
+    assert not h.admission.queue and len(h.backend.bodies) == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_slot_preview_leaves_active_model_untouched(harness):
+    h = harness(slots=3)
+    original = h.manager.process
+    h.manager.config["engines"]["one"]["models"]["other"] = {
+        "argv": ["fixture"],
+        "base_url": "http://127.0.0.1:2",
+        "chat_slots": 2,
+    }
+    r = await h.admin.get("/api/model/slots", params={"engine": "one", "model": "other"})
+    assert r.status_code == 200
+    data = r.json()
+    assert not data["adjustable"] and data["selected_slots"] == 2
+    assert [(item["slots"], item["selectable"]) for item in data["options"]] == [(2, True)]
+    assert h.manager.model == "fixture" and h.manager.process is original

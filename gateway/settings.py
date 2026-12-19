@@ -61,6 +61,8 @@ def validate_slot_limits(spec, limits):
     lower, upper = limits["min"], limits["max"]
     if any(type(v) is not int or v < 1 for v in (lower, upper)) or not lower <= slots <= upper:
         raise ValueError("Invalid slot range/default")
+    if upper - lower >= 64:
+        raise ValueError("Slot range cannot exceed 64 choices")
     if any(type(v) is not int or not lower <= v <= upper for v in limits["presets"]):
         raise ValueError("Invalid slot presets")
     if not limits["adjustable"] and (lower != slots or upper != slots):

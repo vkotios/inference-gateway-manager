@@ -290,8 +290,8 @@ class Admission:
             self.reader = reader
 
     def strict(self):
-        """Strict mode keeps the single-slot refusal: forced, or the model has one slot."""
-        return self.policy["mode"] == "single" or self.capacity.total <= 1
+        """Only an explicit single policy bypasses the queue."""
+        return self.policy["mode"] == "single"
 
     def reserved_now(self):
         override = self.store.data["override"]
@@ -380,7 +380,10 @@ class Admission:
 
     def refuse_busy(self):
         return AdmissionRefused(
-            409, "engine_busy", "Engine already processing; retry when a chat slot is free"
+            429,
+            "engine_busy",
+            "Engine already processing; retry when a chat slot is free",
+            self.retry_after(),
         )
 
     def retry_after(self):
@@ -388,7 +391,9 @@ class Admission:
             return 5
         return max(1, min(60, round(statistics.median(self.durations))))
 
-    async def acquire(self, request_id, priority, client, body_tokens=None, size_class=None):
+    async def acquire(
+        self, request_id, priority, client, body_tokens=None, size_class=None, *, receive=None
+    ):
         """Wait for a slot. Raises ``AdmissionRefused``; cancellation drops the queue entry."""
         entry = self.make_entry(request_id, priority, client, body_tokens, size_class)
         if self.strict():
@@ -410,13 +415,21 @@ class Admission:
         self.ensure_ticker()
         self.dispatch()
         timeout = self.policy["interactiveTimeoutS" if priority == INTERACTIVE else "batchTimeoutS"]
+        # The body is consumed. Watch ASGI disconnects only until a slot is granted.
+        watcher = asyncio.create_task(self.watch_disconnect(receive)) if receive else None
         try:
-            return await asyncio.wait_for(asyncio.shield(entry.future), timeout)
-        except asyncio.TimeoutError:
+            pending = {entry.future}
+            if watcher:
+                pending.add(watcher)
+            await asyncio.wait(pending, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            if watcher and watcher.done():
+                # A grant and disconnect can arrive in the same event-loop turn.
+                self.remove(entry)
+                self.release_id(request_id)
+                raise AdmissionRefused(499, "disconnected", "Client disconnected")
+            if entry.future.done():
+                return entry.future.result()
             self.remove(entry)
-            if entry.future.done() and not entry.future.cancelled():
-                if entry.future.exception() is None:  # admitted in the same tick as the timeout
-                    return entry.future.result()
             self.counters[priority]["timeouts"] += 1
             self.emit("queue_timeout", entry, waited_ms=int((self.clock() - entry.enqueued) * 1000))
             raise AdmissionRefused(
@@ -431,6 +444,18 @@ class Admission:
                 if entry.future.exception() is None:
                     self.release(entry.future.result())
             raise
+        finally:
+            if watcher:
+                watcher.cancel()
+
+    @staticmethod
+    async def watch_disconnect(receive):
+        try:
+            while (await receive())["type"] != "http.disconnect":
+                pass
+        except Exception:
+            # A failed receive channel cannot deliver the queued response.
+            log.debug("Queued client receive channel closed", exc_info=True)
 
     def blocked_by_queue(self, entry):
         """An arrival never jumps a waiting entry of the same or higher class."""

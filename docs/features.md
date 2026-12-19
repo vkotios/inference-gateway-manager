@@ -163,6 +163,14 @@ The launch renders `{slots}` and `{slots_x_context}` in argv entries and `config
 
 **Choosing the slot count per load.** A model with adjustable `slot_limits` needs a `{slots}` binding. For llama.cpp, use `--parallel {slots}` and `--ctx-size {slots_x_context}`, set `chat_slots` to 1, and set `slot_limits` to `{"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true}`. A different slot count or context restarts the engine. Omitting `slots` keeps the count on the current selection. If the limits are fixed, the model uses its configured count.
 
+#### Slot preview
+
+With control credentials, pass `engine`, `model` and optionally `context` to `GET /api/model/slots`. The response includes `engine`, `model`, per-session `context`, `default_slots`, `selected_slots`, `adjustable` and `options`. Each option has `slots`, `selectable`, `needs_bytes`, `source` and `reason`. A null reason means the count is selectable. Memory and source can be unknown. Fixed profiles list only their configured count. Adjustable ranges support up to 64 choices.
+
+Unknown or disabled targets return 404. Missing parameters or unsupported contexts return 422. Update maintenance can block preview. The preview leaves the active selection untouched and reserves no memory.
+
+Use **Chat slots** in the dashboard or preview the choices with `GET /api/model/slots?engine=gufo&model=example-gufo&context=32768` and pass an integer `slots` to `POST /api/model`. Substitute an enabled model. Counts 1 through 4 are configured for llama.cpp, Strata, Kyojin Qwen, Gufo, Lucebox, DS4A, Halogen and Halogen Flash in the example. Existing installations need matching launcher bindings. Check that the installed version supports the flag before adopting the example. DwarfStar, Talus, Strixite and single-worker MiMo launches stay fixed without a verified concurrency control. All counts use bounded admission by default.
+
 The configured count is always selectable. Another count needs either a measured footprint that fits at the selected context or a fitting estimate when no measurement covers that context. Estimates fit a line to measured peak-based needs against total positions. A fit needs at least two points with positions at least 1.5× apart, a positive slope, and a non-negative intercept. The margin is the greater of `footprints.slot_fit_margin_bytes` (2 GiB by default) and the largest amount a measurement sits above the line. The budget is host memory minus reserve and baseline. Chat loads keep priority over auxiliary services. The dashboard shows the memory source and disables unavailable counts. The API, client and MCP report the same refusal with HTTP 409.
 
 Normal loads record footprints as they settle. **Calibrate at max context** records one point at the default slot count. **Calibrate slots** records at maximum context and then at the supported preset closest to one quarter of maximum. It returns both points and the fit and leaves the model loaded at the second context. `GET /api/footprints` includes `fit` and measured records in `by_slots` for adjustable models.
@@ -221,8 +229,8 @@ inference request can briefly receive the ordinary lifecycle-busy 409 during tha
 ## Gufo
 
 The fifth engine is `gufo`. IGM launches and supervises a **natively installed** Gufo binary:
-there is no container layer. The administrator-owned profile runs `gufo serve ... llm` on
-loopback port 8083, with `--sessions 1`, `--context` and `--served-model-name`. Readiness
+there is no container layer. The example profile runs `gufo serve ... llm` on
+loopback port 8083, with [adjustable sessions](gufo-native.md#choose-sessions) (default 1), `--context` and `--served-model-name`. Readiness
 uses `/ready`; native occupancy uses `/slots`. Like every other engine, the process is a
 direct child of the gateway, so ownership, unload and shutdown need no extra forwarding.
 

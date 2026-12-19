@@ -44,7 +44,7 @@ from .memory_admission import effective_available_memory
 from .metrics import Metrics, Tap
 from .registry import Registry
 from .settings import apply_reasoning, apply_system_prompt, summary
-from .slot_fit import slot_profile
+from .slot_fit import slot_choice, slot_profile
 from .supervision import watchdog
 from .telemetry import telemetry
 from .updates import Updates
@@ -503,6 +503,19 @@ def create_app(config, admin_key, inference_key, state_dir):
     async def health():
         return {"status": "ok"}
 
+    def admission_layers(spec):
+        return (
+            config.get("admission"),
+            config["engines"][manager.engine].get("admission"),
+            spec.get("admission"),
+        )
+
+    def admission_capacity(slots, native):
+        if native is None and manager.spec().get("probe", "slots") == "slots":
+            # A failed occupancy probe must never free a slot for a queued request.
+            return Capacity(slots["total"], slots["total"])
+        return Capacity(slots["total"], native[0] if native else None)
+
     def configure_admission(native_slots):
         """Bring the broker's view of the loaded model up to date for status and settings."""
         slots = manager.chat_slots(native_slots, len(admission.running))
@@ -511,8 +524,8 @@ def create_app(config, admin_key, inference_key, state_dir):
         spec = manager.spec()
         admission.configure(
             f"{manager.engine}/{manager.model}",
-            [config.get("admission"), spec.get("admission")],
-            Capacity(slots["total"], native_slots[0] if native_slots else None),
+            admission_layers(spec),
+            admission_capacity(slots, native_slots),
             read_capacity,
         )
         return slots
@@ -533,9 +546,7 @@ def create_app(config, admin_key, inference_key, state_dir):
             return None
         view = admission.view(lambda grant: grant.tap.live() if grant.tap else None)
         view["model"] = admission.model_key
-        view["config_settings"] = resolve_settings(
-            config.get("admission"), manager.spec().get("admission")
-        )
+        view["config_settings"] = resolve_settings(*admission_layers(manager.spec()))
         return view
 
     @app.get("/api/status")
@@ -756,6 +767,29 @@ def create_app(config, admin_key, inference_key, state_dir):
     @app.get("/api/telemetry")
     async def metrics():
         return telemetry()
+
+    @app.get("/api/model/slots")
+    async def model_slots(engine: str, model: str, context: int | None = None):
+        """Preview the same slot choices as a load without changing the active model."""
+        _, _, settings = manager.prepare_model(model, engine=engine, context=context)
+        cfg = config["engines"][engine]["models"][model]
+        default = cfg.get("chat_slots", 1)
+        limits = cfg.get("slot_limits", {})
+        adjustable = limits.get("adjustable", False)
+        records, fit = slot_profile(manager, engine, model) if adjustable else ({}, {})
+        options = []
+        for count in range(limits.get("min", default), limits.get("max", default) + 1):
+            choice = slot_choice(records, fit, default, count, settings["context"])
+            options.append({"slots": count, "selectable": choice["reason"] is None, **choice})
+        return {
+            "engine": engine,
+            "model": model,
+            "context": settings["context"],
+            "default_slots": default,
+            "selected_slots": settings["slots"],
+            "adjustable": adjustable,
+            "options": options,
+        }
 
     @app.post("/api/model")
     async def model(payload: ModelSelection):
@@ -1224,11 +1258,17 @@ def create_app(config, admin_key, inference_key, state_dir):
         return manager.spec()
 
     async def read_capacity():
+        manager.refresh_liveness()
+        if manager.phase == "error":
+            admission.reject_queued(
+                503, "backend_exited", "Backend exited; reload using control API"
+            )
+            return Capacity(0, 0)
         native = await manager.native_slots()
         slots = manager.chat_slots(native)
         if slots is None:
             raise RuntimeError("no loaded chat model")
-        return Capacity(slots["total"], native[0] if native else None)
+        return admission_capacity(slots, native)
 
     def aborted_event(reason):
         payload = {
@@ -1256,6 +1296,7 @@ def create_app(config, admin_key, inference_key, state_dir):
         request_id = request.scope["igm_request_id"]
         if manager.lifecycle_busy:
             raise HTTPException(409, "Lifecycle operation in progress; retry when ready")
+        del data  # Retain only parsed JSON while waiting for capacity.
         priority, size_class, body_tokens = admission_inputs(request, body)
         client_name = request.headers.get("x-client-name", "unnamed")[:80]
         # Poll the engine before the lifecycle lock: the critical sections below never await,
@@ -1270,14 +1311,14 @@ def create_app(config, admin_key, inference_key, state_dir):
                 raise HTTPException(503, "Native occupancy unknown; inference refused")
             admission.configure(
                 f"{manager.engine}/{manager.model}",
-                [config.get("admission"), spec.get("admission")],
-                Capacity(slots["total"], native[0] if native else None),
+                admission_layers(spec),
+                admission_capacity(slots, native),
                 read_capacity,
             )
             selection_id = manager.selection_id
         try:
             grant = await admission.acquire(
-                request_id, priority, client_name, body_tokens, size_class
+                request_id, priority, client_name, body_tokens, size_class, receive=request.receive
             )
         except AdmissionRefused as refusal:
             raise HTTPException(refusal.status, refusal.detail, headers=refusal.headers()) from None

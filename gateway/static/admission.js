@@ -32,14 +32,35 @@ function clearAdmission() {
   $("admission-pause").textContent = "Pause batch";
   updateAdmissionButtons();
 }
-function admissionRow(container, text, label, handler) {
-  const row = document.createElement("div"); row.className = "arow";
-  const span = document.createElement("span"); span.className = "grow"; span.textContent = text; row.append(span);
-  if (handler) {
-    const button = document.createElement("button"); button.type = "button"; button.className = "secondary";
-    button.dataset.admissionAction = label; button.textContent = label; button.onclick = handler; row.append(button);
+function admissionRows(container, items, empty, label, describe, action) {
+  const rows = new Map(Array.from(container.children, row => [row.dataset.requestId, row]));
+  if (!items.length) {
+    container.replaceChildren();
+    const row = document.createElement("div"); row.className = "arow"; row.textContent = empty;
+    container.append(row);
+    return;
   }
-  container.append(row);
+  // Keep each request's button alive across polls, including a focused Drop or Abort.
+  const ids = new Set(items.map(item => item.id));
+  for (const [id, row] of rows) if (!ids.has(id)) row.remove();
+  items.forEach((item, index) => {
+    let row = rows.get(item.id);
+    if (!row) {
+      row = document.createElement("div"); row.className = "arow"; row.dataset.requestId = item.id;
+      const span = document.createElement("span"); span.className = "grow"; row.append(span);
+    }
+    row.firstChild.textContent = describe(item, index);
+    let button = row.querySelector("button");
+    if (item.aborting) button?.remove();
+    else {
+      if (!button) {
+        button = document.createElement("button"); button.type = "button"; button.className = "secondary";
+        button.dataset.admissionAction = label; button.textContent = label; row.append(button);
+      }
+      button.onclick = () => action(item);
+    }
+    if (container.children[index] !== row) container.insertBefore(row, container.children[index] ?? null);
+  });
 }
 function describeCounters(v) {
   const c = v.counters, w = v.wait_ms, ms = x => x == null ? "—" : admissionNum(x / 1000) + " s";
@@ -56,28 +77,23 @@ function showAdmission(view) {
     $("admission-slots").replaceChildren(); $("admission-queue").replaceChildren(); $("admission-counters").textContent = "";
     updateAdmissionButtons(); return;
   }
-  $("admission-badge").textContent = view.mode === "single" ? "ONE AT A TIME" : view.paused_batch ? "BATCH PAUSED" : "QUEUING";
+  const noQueue = view.mode === "single" || view.settings.maxQueue === 0;
+  const longest = view.queue.reduce((max, q) => Math.max(max, q.waited_seconds), 0);
+  $("admission-badge").textContent = view.mode !== "single" && view.paused_batch ? "BATCH PAUSED" : noQueue ? "NO QUEUE" : "QUEUING";
   const reservation = view.reservation_override
     ? `${view.reserved_now} reserved for interactive (set by you until midnight)`
     : `${view.reserved_now} reserved for interactive (calendar)`;
   $("admission-summary").textContent = `${view.model} · ${view.slots_total} chat slot${view.slots_total === 1 ? "" : "s"} · `
-    + (view.mode === "single" ? "requests are refused when no slot is free" : `${reservation} · batch ${view.paused_batch ? "paused" : "running"}`)
+    + (view.mode === "single" ? "HTTP 429 when busy" : `${reservation} · batch ${view.paused_batch ? "paused" : "running"}`)
+    + (view.mode !== "single" && noQueue ? " · HTTP 429 when busy" : "")
+    + (noQueue && !view.queue.length ? "" : ` · ${view.queue.length}/${view.settings.maxQueue} waiting · longest wait ${admissionNum(longest)} s`)
     + (view.state_error ? " · " + view.state_error : "");
   $("admission-pause").textContent = view.paused_batch ? "Resume batch" : "Pause batch";
   const slots = $("admission-slots"), queue = $("admission-queue");
-  slots.replaceChildren(); queue.replaceChildren();
-  if (!view.running.length) admissionRow(slots, "No request is generating.");
-  for (const r of view.running) {
-    admissionRow(slots,
-      `${r.client} · ${r.priority}${r.borrowed ? " · using the reserved slot" : ""} · ${admissionNum(r.elapsed_seconds)} s · ${r.tokens == null ? "no" : admissionNum(r.tokens, 0)} tokens so far${r.aborting ? " · aborting" : ""}`,
-      "Abort…", r.aborting ? null : () => abortRequest(r));
-  }
-  if (!view.queue.length) admissionRow(queue, "Nothing is waiting.");
-  view.queue.forEach((q, index) => {
-    admissionRow(queue,
-      `${index + 1}. ${q.client} · ${q.priority} · waiting ${admissionNum(q.waited_seconds)} s · expected ${q.expected_tokens == null ? "length unknown" : admissionNum(q.expected_tokens, 0) + " tokens (" + q.expected_source.replace("_", " ") + ")"}${q.short ? " · short" : ""}`,
-      "Drop…", () => dropRequest(q));
-  });
+  admissionRows(slots, view.running, "No request is generating.", "Abort…",
+    r => `${r.client} · ${r.priority}${r.borrowed ? " · using the reserved slot" : ""} · ${admissionNum(r.elapsed_seconds)} s · ${r.tokens == null ? "no" : admissionNum(r.tokens, 0)} tokens so far${r.aborting ? " · aborting" : ""}`, abortRequest);
+  admissionRows(queue, view.queue, "Nothing is waiting.", "Drop…",
+    (q, index) => `${index + 1}. ${q.client} · ${q.priority} · waiting ${admissionNum(q.waited_seconds)} s · expected ${q.expected_tokens == null ? "length unknown" : admissionNum(q.expected_tokens, 0) + " tokens (" + q.expected_source.replace("_", " ") + ")"}${q.short ? " · short" : ""}`, dropRequest);
   $("admission-counters").textContent = describeCounters(view);
   fillAdmissionForm(view);
   updateAdmissionButtons();
@@ -115,6 +131,8 @@ function dayReserved(settings) {
   return r?.windows?.[0]?.reserved ?? r?.default ?? 0;
 }
 function fillAdmissionForm(view) {
+  $("adm-help").textContent = `This model has ${view.slots_total} chat slot${view.slots_total === 1 ? "" : "s"}, so requests ${view.mode === "single" || view.settings.maxQueue === 0 ? "are refused when none is free" : "queue when none is free"}. `
+    + "Nothing is ever cut short: the short-request limit only decides which batch requests may use a reserved slot. Changes apply to new requests at once and are kept across restarts.";
   buildAdmissionDays();
   const key = view.model + "|" + JSON.stringify(view.settings);
   if (key === admissionFormKey || admissionDirty) return;
@@ -130,8 +148,6 @@ function fillAdmissionForm(view) {
   $("adm-maxq").value = s.maxQueue; $("adm-int-timeout").value = s.interactiveTimeoutS; $("adm-bat-timeout").value = s.batchTimeoutS;
   $("adm-borrow").value = s.borrowShortTokens;
   for (const size of ["XS", "S", "M"]) $("adm-" + size.toLowerCase()).value = s.sizeClassExpectedTokens[size];
-  $("adm-help").textContent = `This model has ${view.slots_total} chat slot${view.slots_total === 1 ? "" : "s"}, so requests ${view.mode === "single" ? "are refused when none is free" : "queue when none is free"}. `
-    + "Nothing is ever cut short: the short-request limit only decides which batch requests may use a reserved slot. Changes apply to new requests at once and are kept across restarts.";
 }
 function readAdmissionForm() {
   const int = (id, label) => {

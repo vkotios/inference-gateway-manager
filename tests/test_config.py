@@ -116,6 +116,10 @@ def test_admission_blocks_are_validated_at_config_load():
     }
     config["admission"] = {"batchTimeoutS": 600}
     assert validate(config) == config
+    config["engines"]["one"]["admission"] = {"maxQueue": -1}
+    with pytest.raises(ValueError, match="maxQueue"):
+        validate(config)
+    del config["engines"]["one"]["admission"]
     spec["admission"] = {"maxQueue": -1}
     with pytest.raises(ValueError, match="maxQueue"):
         validate(config)
@@ -126,3 +130,18 @@ def test_admission_blocks_are_validated_at_config_load():
     config["admission"] = {"mode": "turbo"}
     with pytest.raises(ValueError, match="mode"):
         validate(config)
+
+
+@pytest.mark.parametrize(("probe", "value"), [("slots", "false"), ("gateway_only", True)])
+def test_invalid_pooled_probe(probe, value):
+    from gateway.config import validate_runtime
+
+    with pytest.raises(ValueError, match="pooled_slot_probe"):
+        validate_runtime(
+            {
+                "argv": ["fixture"],
+                "base_url": "http://127.0.0.1:9001",
+                "probe": probe,
+                "pooled_slot_probe": value,
+            }
+        )

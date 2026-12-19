@@ -107,7 +107,7 @@ async def test_kyojin_configured_lifecycle_streams_and_verifies_exit(tmp_path):
     # Substitute only the unavailable external engine, retaining its probe/API config.
     fixture = str(Path(__file__).with_name("fixture_backend.py"))
     spec.update(
-        argv=[sys.executable, fixture, str(port), str(tmp_path), "{context}"],
+        argv=[sys.executable, fixture, str(port), str(tmp_path), "{context}", "{slots}"],
         cwd=str(tmp_path),
         base_url=f"http://127.0.0.1:{port}",
     )

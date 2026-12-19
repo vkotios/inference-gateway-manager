@@ -223,10 +223,14 @@
     "strata": {
       "models": {
         "qwen3.8-flash-next": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/strata/.venv/bin/python",
             "-m",
             "serve.server",
+            "--parallel",
+            "{slots}",
             "--engine",
             "strata",
             "--config",
@@ -273,10 +277,14 @@
       "profiles": {
         "native-gguf": {
           "format": "native",
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/strata/.venv/bin/python",
             "-m",
             "serve.server",
+            "--parallel",
+            "{slots}",
             "--engine",
             "strata",
             "--config",
@@ -331,10 +339,14 @@
             "native_experts.txt",
             "tokenizer/tokenizer.json"
           ],
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/strata/.venv/bin/python",
             "-m",
             "serve.server",
+            "--parallel",
+            "{slots}",
             "--engine",
             "strata",
             "--config",
@@ -393,6 +405,8 @@
       "label": "Kyojin",
       "models": {
         "qwen3.8-flash-next-kyojin": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/kyojin/.venv/bin/python",
             "-u",
@@ -406,7 +420,7 @@
             "--port",
             "8082",
             "--ctx",
-            "{context}",
+            "{slots_x_context}",
             "--cache-bits",
             "8",
             "--draft-policy",
@@ -414,7 +428,7 @@
             "--ndt",
             "4",
             "--sessions",
-            "1",
+            "{slots}",
             "--no-vision",
             "--slot-save-path",
             "/var/lib/inference-gateway-manager/kyojin-slots"
@@ -428,6 +442,7 @@
           "context": 32768,
           "ready_path": "/health",
           "probe": "slots",
+          "pooled_slot_probe": true,
           "context_limits": {
             "min": 4096,
             "max": 131072,
@@ -451,6 +466,8 @@
             "tokenizer.json",
             "chat_template.jinja"
           ],
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/kyojin/.venv/bin/python",
             "-u",
@@ -464,9 +481,9 @@
             "--port",
             "8082",
             "--ctx",
-            "{context}",
+            "{slots_x_context}",
             "--sessions",
-            "1",
+            "{slots}",
             "--no-vision"
           ],
           "cwd": "/opt/kyojin",
@@ -486,6 +503,7 @@
             "adjustable": true
           },
           "probe": "slots",
+          "pooled_slot_probe": true,
           "env": {
             "PYTHONPATH": "/opt/kyojin",
             "EXL3_ROOT": "/opt/kyojin"
@@ -565,6 +583,8 @@
       "models": {
         "example-gufo": {
           "enabled": false,
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/gufo/bin/gufo",
             "serve",
@@ -573,7 +593,7 @@
             "--port",
             "8083",
             "--sessions",
-            "1",
+            "{slots}",
             "llm",
             "--model",
             "/opt/models/model.gguf",
@@ -590,6 +610,8 @@
       },
       "profiles": {
         "gguf": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/gufo/bin/gufo",
             "serve",
@@ -598,7 +620,7 @@
             "--port",
             "8083",
             "--sessions",
-            "1",
+            "{slots}",
             "llm",
             "--model",
             "{path}",
@@ -673,6 +695,8 @@
           }
         },
         "dflash2-gguf": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/gufo/bin/gufo",
             "serve",
@@ -681,7 +705,7 @@
             "--port",
             "8083",
             "--sessions",
-            "1",
+            "{slots}",
             "llm",
             "--model",
             "{path}",
@@ -777,6 +801,8 @@
       "label": "Lucebox",
       "models": {
         "example-lucebox": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/lucebox/server/build/luce_server",
             "/opt/models/deepseek-rocmfpx.gguf",
@@ -789,7 +815,7 @@
             "--model-name",
             "example-lucebox",
             "--max-concurrency",
-            "1"
+            "{slots}"
           ],
           "base_url": "http://127.0.0.1:8084",
           "context": 32768,
@@ -816,6 +842,8 @@
       },
       "profiles": {
         "gguf": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/lucebox/server/build/luce_server",
             "{path}",
@@ -828,7 +856,7 @@
             "--model-name",
             "{model}",
             "--max-concurrency",
-            "1"
+            "{slots}"
           ],
           "base_url": "http://127.0.0.1:8084",
           "context": 32768,
@@ -862,11 +890,15 @@
       "label": "ds4a (ds4fa)",
       "models": {
         "example-ds4a": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/ds4a/ds4-server",
             "-m",
             "/opt/models/deepseek-rocmfpx.gguf",
             "--rocm",
+            "--batched-session",
+            "{slots}",
             "--host",
             "127.0.0.1",
             "--port",
@@ -900,11 +932,15 @@
       },
       "profiles": {
         "dspark-gguf": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "/opt/ds4a/ds4-server",
             "-m",
             "{path}",
             "--rocm",
+            "--batched-session",
+            "{slots}",
             "--host",
             "127.0.0.1",
             "--port",
@@ -951,6 +987,8 @@
       "label": "Halogen",
       "models": {
         "qwen3.8-27b-halogen": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "podman",
             "run",
@@ -978,6 +1016,8 @@
             "HALOGEN_TOKENIZER=/opt/models/halogen-qwen38-27b/tokenizer",
             "-e",
             "HALOGEN_SLOT_CTX={context}",
+            "-e",
+            "HALOGEN_KV_SLOTS={slots}",
             "-e",
             "HALOGEN_MODEL_ID=qwen3.8-27b-halogen",
             "-p",
@@ -1012,6 +1052,8 @@
           "extensions": [
             ".hgn"
           ],
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "podman",
             "run",
@@ -1039,6 +1081,8 @@
             "HALOGEN_TOKENIZER={artifact.tokenizer}",
             "-e",
             "HALOGEN_SLOT_CTX={context}",
+            "-e",
+            "HALOGEN_KV_SLOTS={slots}",
             "-e",
             "HALOGEN_MODEL_ID={model}",
             "-p",
@@ -1081,6 +1125,8 @@
       "label": "Halogen Flash",
       "models": {
         "qwen3.8-flash-next-halogen-flash": {
+          "chat_slots": 3,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "podman",
             "run",
@@ -1125,8 +1171,6 @@
           "context": 32768,
           "ready_path": "/health",
           "probe": "gateway_only",
-          "chat_slots": 3,
-          "slot_limits": {"min": 1, "max": 3, "presets": [1, 2, 3], "adjustable": true},
           "admission": {
             "mode": "auto",
             "reservedInteractive": {
@@ -1162,6 +1206,8 @@
           "extensions": [
             ".hgn"
           ],
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 4, "presets": [1, 2, 3, 4], "adjustable": true},
           "argv": [
             "podman",
             "run",
@@ -1189,6 +1235,10 @@
             "HALOGEN_TOKENIZER={artifact.tokenizer}",
             "-e",
             "HALOGEN_CTX={context}",
+            "-e",
+            "HALOGEN_KV_SLOTS={slots}",
+            "-e",
+            "HALOGEN_KV_POOL_POSITIONS={slots_x_context}",
             "-e",
             "HALOGEN_MODEL_ID={model}",
             "-p",

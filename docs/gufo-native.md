@@ -5,6 +5,18 @@ it from a pinned upstream commit, so the engine is reproducible and does not dep
 another engine's runtime. Upstream's [README](https://github.com/gufo-org/gufo) lists the
 qualified toolchain; deviations below are noted.
 
+## Choose sessions
+
+In the dashboard, select an adjustable Gufo model, choose the context per session and **Chat slots**, then **Load model**. Changing the count restarts the model. A disabled count shows its memory constraint. If a context change invalidates your selection, choose another count or reduce the context before loading.
+
+With a control credential, preview the choices using `GET /api/model/slots?engine=gufo&model=example-gufo&context=32768`. Each option reports `slots`, `selectable`, memory needs, source and any refusal reason. The preview does not load a model. Replace the disabled example ID with an enabled model. To load two sessions, send this JSON to `POST /api/model`:
+
+```json
+{"engine":"gufo","model":"example-gufo","context":32768,"slots":2}
+```
+
+Confirm `active_settings.slots` and `chat_slots.total` in `GET /api/status`. The load checks memory again. Fixed profiles expose their configured count only.
+
 ## 1. Pin the source
 
 ```sh
@@ -60,8 +72,7 @@ binary, so it runs without `LD_LIBRARY_PATH`.
 
 ## 4. Configure IGM
 
-Use the `gufo` engine from `examples/config.example.json`, with `argv[0]` set to the
-installed `gufo`. Keep `--sessions 1`. Before loading through the gateway, run the binary
-once by hand with a small model to confirm it starts as the gateway user (GPU group access,
-readable weights). Registration, loading, context and unload then work exactly as for the
-other engines; native `/slots` occupancy is shown in status.
+1. Run the installed binary with a small model as the gateway user. Check GPU access and read permissions on the weights.
+2. Set `argv[0]` in the `gufo` profile to the installed executable. For adjustable sessions, copy the `--sessions {slots}` binding and `slot_limits` from `examples/config.example.json`. Keep `--context {context}` for per-session capacity.
+3. Start with one session. After qualifying memory, [choose two sessions](#choose-sessions) in **Chat slots** or pass `"slots": 2` to `POST /api/model`.
+4. Check the session count and each session’s `n_ctx` through the private native `/slots` endpoint.
