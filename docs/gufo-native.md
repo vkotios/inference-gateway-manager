@@ -61,7 +61,7 @@ binary, so it runs without `LD_LIBRARY_PATH`.
 ## 4. Configure IGM
 
 Use the `gufo` engine from `examples/config.example.json`, with `argv[0]` set to the
-installed `gufo`. Keep `--sessions 1`. Before loading through the gateway, run the binary
+installed `gufo`. The example binds `--sessions {slots}` and defaults to one. For builds supporting multiple sessions, select two after qualifying memory for the model and context. Each session gets the full `--context` value. Keep `{context}` in adjustable profiles. Existing fixed profiles stay fixed until you bind `{slots}` and add `slot_limits` as in the example. Verify the session count and per-session `n_ctx` through `/slots`. Before loading through the gateway, run the binary
 once by hand with a small model to confirm it starts as the gateway user (GPU group access,
 readable weights). Registration, loading, context and unload then work exactly as for the
 other engines; native `/slots` occupancy is shown in status.

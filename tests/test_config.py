@@ -116,6 +116,10 @@ def test_admission_blocks_are_validated_at_config_load():
     }
     config["admission"] = {"batchTimeoutS": 600}
     assert validate(config) == config
+    config["engines"]["one"]["admission"] = {"maxQueue": -1}
+    with pytest.raises(ValueError, match="maxQueue"):
+        validate(config)
+    del config["engines"]["one"]["admission"]
     spec["admission"] = {"maxQueue": -1}
     with pytest.raises(ValueError, match="maxQueue"):
         validate(config)

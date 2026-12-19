@@ -222,7 +222,7 @@ inference request can briefly receive the ordinary lifecycle-busy 409 during tha
 
 The fifth engine is `gufo`. IGM launches and supervises a **natively installed** Gufo binary:
 there is no container layer. The administrator-owned profile runs `gufo serve ... llm` on
-loopback port 8083, with `--sessions 1`, `--context` and `--served-model-name`. Readiness
+loopback port 8083, with `--sessions {slots}` (default 1), `--context` and `--served-model-name`. Readiness
 uses `/ready`; native occupancy uses `/slots`. Like every other engine, the process is a
 direct child of the gateway, so ownership, unload and shutdown need no extra forwarding.
 

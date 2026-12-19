@@ -726,7 +726,7 @@ async def test_chat_capacity_and_the_broker_follow_the_selected_slots(tmp_path):
             one = await client.post("/api/model", json={"model": "fixture", "slots": 1})
             assert one.json()["chat_slots"]["total"] == 1
             admission = (await client.get("/api/admission")).json()
-            assert admission["mode"] == "single" and admission["slots_total"] == 1
+            assert admission["mode"] == "queued" and admission["slots_total"] == 1
             assert admission["reserved_now"] == 0  # a single slot is never reserved away
     finally:
         await manager.close()

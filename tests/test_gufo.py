@@ -16,7 +16,8 @@ def test_gufo_has_safe_disabled_example_and_native_metadata_probe():
     assert spec["ready_path"] == "/ready" and spec["probe"] == "slots"
     assert spec["enabled"] is False
     assert spec["argv"][spec["argv"].index("--served-model-name") + 1] == next(iter(gufo["models"]))
-    assert spec["argv"][spec["argv"].index("--sessions") + 1] == "1"
+    assert spec["argv"][spec["argv"].index("--sessions") + 1] == "{slots}"
+    assert spec["chat_slots"] == 1
 
 
 async def test_gufo_fixture_native_slots_and_raw_stream(tmp_path):
@@ -41,8 +42,10 @@ async def test_gufo_fixture_native_slots_and_raw_stream(tmp_path):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+    spec.pop("slot_limits")  # The disposable fixture has one fixed slot.
     spec.update(
         enabled=True,
+        admission={"maxQueue": 0},
         argv=[
             sys.executable,
             str(Path(__file__).with_name("fixture_backend.py")),
@@ -75,7 +78,7 @@ async def test_gufo_fixture_native_slots_and_raw_stream(tmp_path):
             assert (await c.get("/api/status")).json()["native_busy"] is True
             assert (
                 await c.post("/v1/chat/completions", json={"model": "example-gufo", "messages": []})
-            ).status_code == 409
+            ).status_code == 429
             assert (await c.post("/api/unload", json={})).status_code == 409
             (tmp_path / "slots.json").write_bytes((fixtures / "gufo-slots-idle.json").read_bytes())
             assert (await c.post("/api/unload", json={})).status_code == 200
@@ -93,7 +96,11 @@ def test_gufo_profile_obeys_native_serve_llm_parser():
             (Path(__file__).resolve().parents[1] / "examples/config.example.json").read_text()
         )
     )
-    spec, _ = select(cfg["engines"]["gufo"]["profiles"]["gguf"], 4096)
+    profile = cfg["engines"]["gufo"]["profiles"]["gguf"]
+    dual, _ = select(profile, 131072, slots=2)
+    assert dual["argv"][dual["argv"].index("--sessions") + 1] == "2"
+    assert dual["argv"][dual["argv"].index("--context") + 1] == "131072"
+    spec, _ = select(profile, 4096)
     parser = argparse.ArgumentParser()
     serve = parser.add_subparsers(dest="action", required=True).add_parser("serve")
     serve.add_argument("--host", required=True)
@@ -135,7 +142,8 @@ def test_gufo_dflash2_profile_declares_projector_and_draft_artifacts():
     assert argv[argv.index("--mmproj") + 1] == "{artifact.mmproj}"
     assert argv[argv.index("--speculative") + 1] == "dflash2"
     assert argv[argv.index("--dflash-model") + 1] == "{artifact.draft}"
-    assert argv[argv.index("--sessions") + 1] == "1"
+    assert argv[argv.index("--sessions") + 1] == "{slots}"
+    assert profile["chat_slots"] == 1
 
 
 def test_native_matchers_cover_gufo_executable_names():

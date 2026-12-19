@@ -711,6 +711,8 @@ async def test_admission_panel_shows_slots_queue_and_asks_for_a_reason_before_ab
     await page.route("**/api/admission/**", admission)
     await login(page)
     await expect(page.locator("#admission-badge")).to_have_text("QUEUING")
+    await expect(page.locator("#admission-summary")).to_contain_text("1/32 waiting")
+    await expect(page.locator("#admission-summary")).to_contain_text("longest wait 30")
     await expect(page.locator("#admission-summary")).to_contain_text("3 chat slots")
     await expect(page.locator("#admission-slots")).to_contain_text("orch/run-42 · batch")
     await expect(page.locator("#admission-queue")).to_contain_text("1. orch/run-43 · batch")

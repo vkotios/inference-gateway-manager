@@ -56,12 +56,15 @@ function showAdmission(view) {
     $("admission-slots").replaceChildren(); $("admission-queue").replaceChildren(); $("admission-counters").textContent = "";
     updateAdmissionButtons(); return;
   }
-  $("admission-badge").textContent = view.mode === "single" ? "ONE AT A TIME" : view.paused_batch ? "BATCH PAUSED" : "QUEUING";
+  const noQueue = view.mode === "single" || view.settings.maxQueue === 0;
+  const longest = view.queue.reduce((max, q) => Math.max(max, q.waited_seconds), 0);
+  $("admission-badge").textContent = noQueue ? "NO QUEUE" : view.paused_batch ? "BATCH PAUSED" : "QUEUING";
   const reservation = view.reservation_override
     ? `${view.reserved_now} reserved for interactive (set by you until midnight)`
     : `${view.reserved_now} reserved for interactive (calendar)`;
   $("admission-summary").textContent = `${view.model} · ${view.slots_total} chat slot${view.slots_total === 1 ? "" : "s"} · `
-    + (view.mode === "single" ? "requests are refused when no slot is free" : `${reservation} · batch ${view.paused_batch ? "paused" : "running"}`)
+    + (noQueue ? "HTTP 429 when busy" : `${reservation} · batch ${view.paused_batch ? "paused" : "running"}`)
+    + (noQueue && !view.queue.length ? "" : ` · ${view.queue.length}/${view.settings.maxQueue} waiting · longest wait ${admissionNum(longest)} s`)
     + (view.state_error ? " · " + view.state_error : "");
   $("admission-pause").textContent = view.paused_batch ? "Resume batch" : "Pause batch";
   const slots = $("admission-slots"), queue = $("admission-queue");
@@ -130,7 +133,7 @@ function fillAdmissionForm(view) {
   $("adm-maxq").value = s.maxQueue; $("adm-int-timeout").value = s.interactiveTimeoutS; $("adm-bat-timeout").value = s.batchTimeoutS;
   $("adm-borrow").value = s.borrowShortTokens;
   for (const size of ["XS", "S", "M"]) $("adm-" + size.toLowerCase()).value = s.sizeClassExpectedTokens[size];
-  $("adm-help").textContent = `This model has ${view.slots_total} chat slot${view.slots_total === 1 ? "" : "s"}, so requests ${view.mode === "single" ? "are refused when none is free" : "queue when none is free"}. `
+  $("adm-help").textContent = `This model has ${view.slots_total} chat slot${view.slots_total === 1 ? "" : "s"}, so requests ${view.mode === "single" || s.maxQueue === 0 ? "are refused when none is free" : "queue when none is free"}. `
     + "Nothing is ever cut short: the short-request limit only decides which batch requests may use a reserved slot. Changes apply to new requests at once and are kept across restarts.";
 }
 function readAdmissionForm() {

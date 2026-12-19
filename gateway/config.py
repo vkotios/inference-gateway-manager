@@ -276,6 +276,8 @@ def validate(config):
             if "{" in profile["argv"][0] or "}" in profile["argv"][0]:
                 raise ValueError("Profile executable must be administrator owned and fixed")
             validate_runtime(profile)
+        if "admission" in engine:
+            validate_admission(engine["admission"])
         for model, spec in engine["models"].items():
             if model in seen or not re.fullmatch(r"[a-zA-Z0-9_.-]+", model):
                 raise ValueError("Model IDs must be unique safe identifiers")

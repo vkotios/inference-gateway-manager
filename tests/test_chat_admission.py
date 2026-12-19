@@ -44,16 +44,26 @@ async def done(task):
 
 
 @pytest.mark.asyncio
-async def test_single_slot_load_keeps_the_strict_refusal():
+async def test_one_slot_prioritizes_interactive_and_removes_disconnected_waiters():
     adm = make(total=1)
-    assert adm.strict()
-    first = await adm.acquire("a", BATCH, "c")
+    first = await adm.acquire("a", BATCH, "cron")
+    batch = asyncio.create_task(adm.acquire("b", BATCH, "cron"))
+    await queued(adm, 1)
+    messages = asyncio.Queue()
+    gone = asyncio.create_task(adm.acquire("c", INTERACTIVE, "gone", receive=messages.get))
+    await queued(adm, 2)
+    messages.put_nowait({"type": "http.disconnect"})
     with pytest.raises(AdmissionRefused) as err:
-        await adm.acquire("b", INTERACTIVE, "c")
-    assert err.value.status == 409
-    assert "chat slot is free" in err.value.detail
+        await done(gone)
+    assert err.value.code == "disconnected" and len(adm.queue) == 1
+    main = asyncio.create_task(adm.acquire("d", INTERACTIVE, "main"))
+    await queued(adm, 2)
     adm.release(first)
-    await adm.acquire("b", INTERACTIVE, "c")
+    grant = await done(main)
+    assert not batch.done()
+    adm.release(grant)
+    adm.release(await done(batch))
+    await adm.close()
 
 
 @pytest.mark.asyncio
@@ -62,7 +72,7 @@ async def test_single_mode_forces_refusal_even_with_several_slots():
     grants = [await adm.acquire(str(i), BATCH, "c") for i in range(3)]
     with pytest.raises(AdmissionRefused) as err:
         await adm.acquire("x", INTERACTIVE, "c")
-    assert err.value.status == 409 and not adm.queue
+    assert err.value.status == 429 and err.value.retry_after and not adm.queue
     assert len(grants) == 3
 
 

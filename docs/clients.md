@@ -129,7 +129,8 @@ The timeout and output length above are smoke-test choices, not model limits or 
 | GET `/v1` returns 404 | Wrong test surface; use authenticated `/v1/models` |
 | 401 | Missing/invalid Bearer credential |
 | 403 | Role, client network, Host or Origin rejected; inspect configuration, not just the key |
-| 409 | Busy, lifecycle conflict, no loaded model or model mismatch; read status with a controller |
+| 409 | Lifecycle conflict, no loaded model or model mismatch. Read status with a controller. |
+| 429 | Chat capacity exhausted or queue timeout. Respect `Retry-After` and inspect `X-IGM-Code`. |
 | 502 | Upstream connection/request failed; inspect backend readiness and logs |
 | 503 | Backend not ready, startup/shutdown failure or unknown inference occupancy; inspect status/local logs |
 | Connection refused/timeout | Check host service, reachable address, allowed network and firewall |

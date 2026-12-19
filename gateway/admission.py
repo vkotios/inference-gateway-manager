@@ -290,8 +290,8 @@ class Admission:
             self.reader = reader
 
     def strict(self):
-        """Strict mode keeps the single-slot refusal: forced, or the model has one slot."""
-        return self.policy["mode"] == "single" or self.capacity.total <= 1
+        """Only an explicit single policy bypasses the queue."""
+        return self.policy["mode"] == "single"
 
     def reserved_now(self):
         override = self.store.data["override"]
@@ -380,7 +380,10 @@ class Admission:
 
     def refuse_busy(self):
         return AdmissionRefused(
-            409, "engine_busy", "Engine already processing; retry when a chat slot is free"
+            429,
+            "engine_busy",
+            "Engine already processing; retry when a chat slot is free",
+            self.retry_after(),
         )
 
     def retry_after(self):
@@ -388,7 +391,9 @@ class Admission:
             return 5
         return max(1, min(60, round(statistics.median(self.durations))))
 
-    async def acquire(self, request_id, priority, client, body_tokens=None, size_class=None):
+    async def acquire(
+        self, request_id, priority, client, body_tokens=None, size_class=None, *, receive=None
+    ):
         """Wait for a slot. Raises ``AdmissionRefused``; cancellation drops the queue entry."""
         entry = self.make_entry(request_id, priority, client, body_tokens, size_class)
         if self.strict():
@@ -410,6 +415,8 @@ class Admission:
         self.ensure_ticker()
         self.dispatch()
         timeout = self.policy["interactiveTimeoutS" if priority == INTERACTIVE else "batchTimeoutS"]
+        # The body is consumed. Watch ASGI disconnects only until a slot is granted.
+        watcher = asyncio.create_task(self.watch_disconnect(entry, receive)) if receive else None
         try:
             return await asyncio.wait_for(asyncio.shield(entry.future), timeout)
         except asyncio.TimeoutError:
@@ -431,6 +438,19 @@ class Admission:
                 if entry.future.exception() is None:
                     self.release(entry.future.result())
             raise
+        finally:
+            if watcher:
+                watcher.cancel()
+
+    async def watch_disconnect(self, entry, receive):
+        while not entry.future.done():
+            if (await receive())["type"] == "http.disconnect":
+                if not entry.future.done():
+                    self.remove(entry)
+                    entry.future.set_exception(
+                        AdmissionRefused(499, "disconnected", "Client disconnected")
+                    )
+                return
 
     def blocked_by_queue(self, entry):
         """An arrival never jumps a waiting entry of the same or higher class."""

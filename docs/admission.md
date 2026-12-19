@@ -10,8 +10,8 @@ The slot count belongs to the **loaded model and its load configuration**, not t
 
 | Mode | When | What a request gets when no slot is free |
 |---|---|---|
-| queued | `admission.mode` is `auto` (default) and the loaded model has more than one slot | It waits in a bounded priority queue (below). |
-| single | the loaded model has one slot, or `admission.mode` is `single` | `409` at once, with `X-IGM-Code: engine_busy`. No queue, no classes. This is the behaviour before the broker existed. |
+| queued | `admission.mode` is `auto` (default) for any slot count | It waits in a bounded priority queue (below). |
+| single | `admission.mode` is explicitly `single` | Immediate `429` with `X-IGM-Code: engine_busy` and `Retry-After`. No queue or priority classes. |
 
 Capacity comes from the engine's own slot report where it has one (llama.cpp `/slots`, `probe: slots`). Otherwise (`probe: gateway_only`, for example Halogen Flash) it is `chat_slots` and the gateway counts its own admissions. Direct callers that bypass the gateway are not counted.
 
@@ -62,11 +62,11 @@ A request with none of these is treated as long. It is "short" when the expectat
 | Aborted by the operator before the engine answered | `499` | `X-IGM-Code: aborted_by_operator` |
 | Aborted by the operator mid-stream | the stream ends with an SSE `error` event | `{"error": {"type": "aborted_by_operator", "code": "aborted_by_operator", "message": "..."}}` |
 
-`Retry-After` is the median length of recent generations, between 1 and 60 seconds. The maintenance lease and lifecycle checks are unchanged. A client that disconnects while queued leaves the queue at once.
+`Retry-After` is the median length of recent generations, between 1 and 60 seconds. The maintenance lease and lifecycle checks are unchanged. A client that disconnects while queued leaves the queue at once. For one-slot models, this replaces the previous immediate busy 409. Set `maxQueue` to 0 to refuse overflow immediately while keeping priority rules.
 
 ## Configuration
 
-`admission` can appear at the top level of the configuration (a default for every model) and in a model entry (which overrides it):
+IGM resolves `admission` settings in order from gateway defaults to engine, model and saved dashboard overrides. For example, set `engines.gufo.admission` to `{"maxQueue": 8, "interactiveTimeoutS": 90}` to limit waiting on Gufo alone. The gateway holds waiting requests until capacity is available, even when the engine has a native queue. Keep the backend private to avoid other clients filling that queue.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -81,7 +81,7 @@ The values above are starting points; tune them from measured traffic. Settings 
 
 ## Dashboard and API
 
-The **Chat admission** card shows one row per running request (client, class, whether it uses the reserved slot, elapsed time, tokens so far) and one per waiting request (position, wait, expected length), with counters and p95 waits. Actions:
+The **Chat admission** card shows queue depth, the longest current wait, one row per running request (client, class, whether it uses the reserved slot, elapsed time, tokens so far) and one per waiting request (position, wait, expected length), with counters and p95 waits. Actions:
 
 - **Pause batch / Resume batch**: stop admitting batch requests; running ones finish; interactive is unaffected.
 - **Reserve a slot today / Release reservation today**: override the calendar until local midnight. **Follow the calendar again** clears the override.

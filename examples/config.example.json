@@ -565,6 +565,8 @@
       "models": {
         "example-gufo": {
           "enabled": false,
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 2, "presets": [1, 2], "adjustable": true},
           "argv": [
             "/opt/gufo/bin/gufo",
             "serve",
@@ -573,7 +575,7 @@
             "--port",
             "8083",
             "--sessions",
-            "1",
+            "{slots}",
             "llm",
             "--model",
             "/opt/models/model.gguf",
@@ -590,6 +592,8 @@
       },
       "profiles": {
         "gguf": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 2, "presets": [1, 2], "adjustable": true},
           "argv": [
             "/opt/gufo/bin/gufo",
             "serve",
@@ -598,7 +602,7 @@
             "--port",
             "8083",
             "--sessions",
-            "1",
+            "{slots}",
             "llm",
             "--model",
             "{path}",
@@ -673,6 +677,8 @@
           }
         },
         "dflash2-gguf": {
+          "chat_slots": 1,
+          "slot_limits": {"min": 1, "max": 2, "presets": [1, 2], "adjustable": true},
           "argv": [
             "/opt/gufo/bin/gufo",
             "serve",
@@ -681,7 +687,7 @@
             "--port",
             "8083",
             "--sessions",
-            "1",
+            "{slots}",
             "llm",
             "--model",
             "{path}",
