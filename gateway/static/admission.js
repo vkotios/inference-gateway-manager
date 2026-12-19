@@ -58,12 +58,13 @@ function showAdmission(view) {
   }
   const noQueue = view.mode === "single" || view.settings.maxQueue === 0;
   const longest = view.queue.reduce((max, q) => Math.max(max, q.waited_seconds), 0);
-  $("admission-badge").textContent = noQueue ? "NO QUEUE" : view.paused_batch ? "BATCH PAUSED" : "QUEUING";
+  $("admission-badge").textContent = view.mode !== "single" && view.paused_batch ? "BATCH PAUSED" : noQueue ? "NO QUEUE" : "QUEUING";
   const reservation = view.reservation_override
     ? `${view.reserved_now} reserved for interactive (set by you until midnight)`
     : `${view.reserved_now} reserved for interactive (calendar)`;
   $("admission-summary").textContent = `${view.model} · ${view.slots_total} chat slot${view.slots_total === 1 ? "" : "s"} · `
-    + (noQueue ? "HTTP 429 when busy" : `${reservation} · batch ${view.paused_batch ? "paused" : "running"}`)
+    + (view.mode === "single" ? "HTTP 429 when busy" : `${reservation} · batch ${view.paused_batch ? "paused" : "running"}`)
+    + (view.mode !== "single" && noQueue ? " · HTTP 429 when busy" : "")
     + (noQueue && !view.queue.length ? "" : ` · ${view.queue.length}/${view.settings.maxQueue} waiting · longest wait ${admissionNum(longest)} s`)
     + (view.state_error ? " · " + view.state_error : "");
   $("admission-pause").textContent = view.paused_batch ? "Resume batch" : "Pause batch";

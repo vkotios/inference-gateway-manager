@@ -96,6 +96,10 @@ async def test_unselectable_count_is_refused_by_api_client_and_mcp(tmp_path):
             loaded = await client.post("/api/model", json=target)
             assert loaded.status_code == 200, loaded.text
             process = manager.process
+            preview = (await client.get("/api/model/slots", params=target)).json()
+            options = {item["slots"]: item for item in preview["options"]}
+            assert preview["adjustable"] and options[preview["default_slots"]]["selectable"]
+            assert not options[2]["selectable"] and options[2]["reason"] == INSUFFICIENT
             refused = await client.post("/api/model", json={**target, "slots": 2, "force": True})
             assert (refused.status_code, refused.json()["detail"]) == (409, INSUFFICIENT)
         async with GatewayClient(

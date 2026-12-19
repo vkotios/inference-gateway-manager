@@ -202,7 +202,12 @@ class Manager:
             return
         contexts = [slot.get("n_ctx") for slot in slots if isinstance(slot, dict)]
         if len(contexts) == len(slots) and all(type(n) is int and n > 0 for n in contexts):
-            self.active_settings["context"] = min(contexts)
+            context = min(contexts)
+            if self.spec().get("pooled_slot_probe") and len(slots) == 1:
+                context //= self.spec().get("chat_slots", 1)
+                if context < 1:
+                    return
+            self.active_settings["context"] = context
             self.active_settings["context_source"] = "native_slots"
 
     async def native_slots(self):
@@ -230,6 +235,11 @@ class Manager:
                 or any(not isinstance(s.get("is_processing"), bool) for s in slots)
             ):
                 return None
+            if spec.get("pooled_slot_probe") and len(slots) == 1:
+                # Kyojin reports the shared cache as one row. IGM counts its own sessions.
+                total = spec.get("chat_slots", 1)
+                busy = slots[0]["is_processing"]
+                return (total if busy and not self.active else int(busy)), total
             return sum(s["is_processing"] for s in slots), len(slots)
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             return None

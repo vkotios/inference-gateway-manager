@@ -44,7 +44,7 @@ from .memory_admission import effective_available_memory
 from .metrics import Metrics, Tap
 from .registry import Registry
 from .settings import apply_reasoning, apply_system_prompt, summary
-from .slot_fit import slot_profile
+from .slot_fit import slot_choice, slot_profile
 from .supervision import watchdog
 from .telemetry import telemetry
 from .updates import Updates
@@ -767,6 +767,29 @@ def create_app(config, admin_key, inference_key, state_dir):
     @app.get("/api/telemetry")
     async def metrics():
         return telemetry()
+
+    @app.get("/api/model/slots")
+    async def model_slots(engine: str, model: str, context: int | None = None):
+        """Preview the same slot choices as a load without changing the active model."""
+        _, _, settings = manager.prepare_model(model, engine=engine, context=context)
+        cfg = config["engines"][engine]["models"][model]
+        default = cfg.get("chat_slots", 1)
+        limits = cfg.get("slot_limits", {})
+        adjustable = limits.get("adjustable", False)
+        records, fit = slot_profile(manager, engine, model) if adjustable else ({}, {})
+        options = []
+        for count in range(limits.get("min", default), limits.get("max", default) + 1):
+            choice = slot_choice(records, fit, default, count, settings["context"])
+            options.append({"slots": count, "selectable": choice["reason"] is None, **choice})
+        return {
+            "engine": engine,
+            "model": model,
+            "context": settings["context"],
+            "default_slots": default,
+            "selected_slots": settings["slots"],
+            "adjustable": adjustable,
+            "options": options,
+        }
 
     @app.post("/api/model")
     async def model(payload: ModelSelection):

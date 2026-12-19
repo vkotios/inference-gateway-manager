@@ -135,6 +135,7 @@ async def test_engine_selection_is_explicit_and_switch_verifies_fixture_exit(tmp
                 str(port),
                 str(tmp_path),
                 "{context}",
+                "{slots}",
             ],
             base_url=f"http://127.0.0.1:{port}",
         )

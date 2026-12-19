@@ -847,9 +847,11 @@ async def test_slots_select_follows_slot_limits_and_is_sent_with_the_load(
     }
     await login(page)
     slots = page.locator("#slots")
-    # a model without adjustable slot_limits has no slots control and sends no slots
+    # Fixed profiles show the count and omit it from the load request.
     await page.locator("#model").select_option("fixture")
-    await expect(page.locator("#slots-field")).to_be_hidden()
+    await expect(page.locator("#slots-field")).to_be_visible()
+    await expect(slots).to_be_disabled()
+    await expect(page.locator("#slot-preview")).to_contain_text("fixed session count")
     await page.get_by_role("button", name="Load model", exact=True).click()
     await expect(page.locator("#notice")).to_have_text("Lifecycle action completed.")
     assert "slots" not in [r for r in api.requests if r[1] == "model"][-1][2]
@@ -873,6 +875,13 @@ async def test_slots_select_follows_slot_limits_and_is_sent_with_the_load(
     await page.locator("#custom-context").fill("4096")
     await expect(four).to_be_enabled()
     await slots.select_option("4")
+    await expect(page.locator("#slot-preview")).to_contain_text("4 ×")
+    await page.locator("#custom-context").fill("8192")
+    await expect(page.locator("#slot-preview")).to_contain_text("Choose an available")
+    await page.get_by_role("button", name="Load model", exact=True).click()
+    await expect(page.locator("#notice")).to_contain_text("Choose an available")
+    await page.locator("#custom-context").fill("4096")
+    await expect(slots).to_have_value("4")
     await expect(page.locator("#model-footprint")).to_have_text(
         "54.0 GiB · estimated from 2 measurements"
     )

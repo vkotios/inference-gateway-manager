@@ -110,7 +110,12 @@ function capabilities() {
     $("custom-context-field").hidden = $("context").value !== "custom";
   } else option($("context"), "", model ? `${model.context ?? "Unknown"} tokens · fixed` : "Model default");
   const slotLimits = model?.slot_limits;
-  $("slots").replaceChildren(); $("slots-field").hidden = !slotLimits?.adjustable;
+  $("slots").replaceChildren(); $("slots-field").hidden = !model;
+  if (model && !slotLimits?.adjustable) {
+    const count = model.chat_slots ?? 1;
+    option($("slots"), count, count === 1 ? "1 slot" : count + " slots");
+    $("slot-preview").textContent = "This profile has a fixed session count.";
+  }
   if (slotLimits?.adjustable) {
     const validSlots = value => Number.isSafeInteger(value) && value >= slotLimits.min && value <= slotLimits.max;
     const slotDefaults = loadedSelection ? [state.active_settings?.slots, model.chat_slots, slotLimits.min] : [model.chat_slots, slotLimits.min];
@@ -346,7 +351,11 @@ function updateModelFootprint() {
       item.disabled = reason != null;
       item.textContent = `${count} ${count === 1 ? "slot" : "slots"}${reason ? ": " + reason : ""}`;
     }
-    if (!slots.value || slots.selectedOptions[0]?.disabled) slots.value = String(cfg.chat_slots);
+    if (!slots.value) slots.value = String(cfg.chat_slots);
+    const count = Number(slots.value);
+    $("slot-preview").textContent = slots.selectedOptions[0]?.disabled
+      ? "Choose an available slot count or change the context."
+      : context == null ? "" : `${count} × ${context.toLocaleString()} tokens per slot · ${(count * context).toLocaleString()} total`;
   }
   let text, warn = false;
   if (!authenticated || !footprintData) text = "Memory footprint appears after sign-in.";
@@ -624,7 +633,15 @@ $("load").onclick = () => {
     }
     body.context = value;
   }
-  if (model.slot_limits?.adjustable) body.slots = Number($("slots").value);
+  if (model.slot_limits?.adjustable) {
+    const selected = $("slots").selectedOptions[0];
+    if (!selected || selected.disabled) {
+      notice("Choose an available slot count or change the context.");
+      $("slots").focus();
+      return;
+    }
+    body.slots = Number(selected.value);
+  }
   if ((model.reasoning_modes || ["auto"]).length > 1) body.reasoning = $("reasoning").value;
   if (model.system_prompt_supported !== false) body.system_prompt = $("system-prompt").value;
   action("/api/model", body);

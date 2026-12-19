@@ -66,7 +66,7 @@ A request with none of these is treated as long. It is "short" when the expectat
 
 ## Configuration
 
-IGM resolves `admission` settings in order from gateway defaults to engine, model and saved dashboard overrides. For example, set `engines.gufo.admission` to `{"maxQueue": 8, "interactiveTimeoutS": 90}` to limit waiting on Gufo alone. The gateway holds waiting requests until capacity is available, even when the engine has a native queue. Keep the backend private to avoid other clients filling that queue.
+Place the gateway-wide `admission` object at the top level next to `engines`. An engine entry overrides those defaults, a model entry overrides its engine and saved dashboard settings take precedence. For example, set `engines.gufo.admission` to `{"maxQueue": 8, "interactiveTimeoutS": 90}` to limit waiting on Gufo alone. The gateway holds waiting requests until capacity is available, even when the engine has a native queue. Keep the backend private to avoid other clients filling that queue.
 
 | Key | Default | Meaning |
 |---|---|---|

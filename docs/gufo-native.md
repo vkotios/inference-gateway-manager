@@ -5,6 +5,18 @@ it from a pinned upstream commit, so the engine is reproducible and does not dep
 another engine's runtime. Upstream's [README](https://github.com/gufo-org/gufo) lists the
 qualified toolchain; deviations below are noted.
 
+## Choose sessions
+
+In the dashboard, select an adjustable Gufo model, choose the context per session and **Chat slots**, then **Load model**. Changing the count restarts the model. A disabled count shows its memory constraint. If a context change invalidates your selection, choose another count or reduce the context before loading.
+
+With a control credential, preview the choices using `GET /api/model/slots?engine=gufo&model=example-gufo&context=32768`. Each option reports `slots`, `selectable`, memory needs, source and any refusal reason. The preview does not load a model. Replace the disabled example ID with an enabled model. To load two sessions, send this JSON to `POST /api/model`:
+
+```json
+{"engine":"gufo","model":"example-gufo","context":32768,"slots":2}
+```
+
+Confirm `active_settings.slots` and `chat_slots.total` in `GET /api/status`. The load checks memory again. Fixed profiles expose their configured count only.
+
 ## 1. Pin the source
 
 ```sh

@@ -48,7 +48,7 @@ Compare the requested context, reasoning and system prompt with `active_settings
 5. **Select the engine with `force:false`.** Verify the returned/read-back selection. Selection alone does not load a model. Selecting the already-selected engine is normally a no-op, not an unload.
 6. **Load the model with `force:false`.** `/api/model` can remain pending for the model's startup duration; use a client timeout appropriate to the configured host startup timeout and resource conditions. There is no operation-ID polling API. On connection loss or timeout, re-read status before deciding whether to retry: do not assume the load completed or failed.
 7. **Verify readiness.** Read `/api/status`: exact `selected_engine` and `loaded_model`, `phase == "ready"`, no startup error. Inspect occupancy immediately before dispatch; this snapshot does not reserve the inference slot. Confirm the desired model is marked loaded in `/v1/models`.
-8. **Dispatch inference using the worker credential.** Keep the external ownership until intended work is finished. IGM admits one request at a time. All agents share the same loaded backend.
+8. **Dispatch inference using the worker credential.** Keep the external ownership until intended work is finished. IGM admits up to the loaded slot count and handles overflow according to the admission policy. All agents share the same loaded backend.
 9. **Verify completion and release ownership.** Do not unload automatically after each request. Leaving the model warm is normally preferable. If unloading is required, use `force:false` and read back unloaded state (`loaded_model == null`, no active requests, selected engine retained).
 
 ### Normal switch example (PowerShell)
@@ -78,7 +78,7 @@ This is an operator walkthrough, not an implementation of locking, retry policy 
 
 - **401:** authentication failure. **403:** credential role, network, Host or Origin rejection. Do not weaken security to make a request pass.
 - **429:** the chat queue is full, the wait limit passed, or an operator dropped the request; honour `Retry-After` and read `X-IGM-Code` (see [chat admission](admission.md)).
-- **409:** admission/lifecycle conflict or invalid current selection/model. Re-read status and coordinate. Do not retry continuously and do not promote to force automatically.
+- **409:** lifecycle conflict or invalid current selection/model. Re-read status and coordinate. Do not retry continuously and do not promote to force automatically.
 - **502:** upstream request/connection failure. **503:** unknown inference occupancy, unavailable backend or startup/shutdown failure. Preserve diagnostics, inspect status and ask an operator when reconciliation is needed.
 - Unmanaged native processes block loading. The gateway detects conflicts without claiming ownership; it does not grant an agent permission to kill unrelated processes.
 - **`force:true` requires explicit authority to interrupt the affected work.** It can cancel active inference or loading and stop the engine. Force does not grant ownership of unmanaged processes.

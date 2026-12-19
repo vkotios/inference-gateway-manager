@@ -33,6 +33,38 @@ def example_config():
     return validate(json.loads((ROOT / "examples/config.example.json").read_text()))
 
 
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_session_selection_renders_native_arguments(count):
+    from gateway.settings import select
+
+    flags = {
+        "llama": "--parallel",
+        "strata": "--parallel",
+        "gufo": "--sessions",
+        "kyojin": "--sessions",
+        "lucebox": "--max-concurrency",
+        "ds4a": "--batched-session",
+        "halogen": None,
+        "halogen-flash": None,
+    }
+    cfg = example_config()
+    for engine, flag in flags.items():
+        group = cfg["engines"][engine]
+        for spec in [*group["models"].values(), *group["profiles"].values()]:
+            chosen, settings = select(spec, slots=count)
+            argv = chosen["argv"]
+            assert chosen["chat_slots"] == settings["slots"] == count
+            if flag:
+                assert argv[argv.index(flag) + 1] == str(count)
+            else:
+                assert f"HALOGEN_KV_SLOTS={count}" in argv
+            if engine in ("llama", "kyojin"):
+                ctx = "--ctx-size" if engine == "llama" else "--ctx"
+                assert int(argv[argv.index(ctx) + 1]) == spec["context"] * count
+            if engine == "halogen-flash":
+                assert f"HALOGEN_KV_POOL_POSITIONS={spec['context'] * count}" in argv
+
+
 def test_example_config_loads_all_strix_halo_engines():
     cfg = example_config()
     assert STRIX_ENGINES <= set(cfg["engines"])
