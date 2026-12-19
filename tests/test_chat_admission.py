@@ -428,3 +428,24 @@ async def test_view_reports_running_queue_counters_and_p95():
     await done(waiting)
     assert adm.view()["wait_ms"][BATCH]["p95"] is not None
     json.dumps(adm.view())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel_error", [False, True])
+async def test_disconnect_during_grant_releases_slot(channel_error):
+    adm = make(total=1)
+    first = await adm.acquire("first", INTERACTIVE, "user")
+
+    async def receive():
+        adm.release(first)
+        if channel_error:
+            raise OSError("closed channel")
+        return {"type": "http.disconnect"}
+
+    try:
+        with pytest.raises(AdmissionRefused) as err:
+            await adm.acquire("gone", INTERACTIVE, "other", receive=receive)
+        assert err.value.status == 499
+        assert not adm.queue and not adm.running
+    finally:
+        await adm.close()

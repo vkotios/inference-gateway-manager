@@ -34,7 +34,7 @@ A small Linux control plane for **llama.cpp, Strata, Kyojin, DwarfStar (ds4), Gu
 - **Client machine:** Windows, macOS or Linux; needs only an OpenAI-compatible client or HTTP-capable agent. All configured models share `http://GATEWAY_HOST:9000/v1` and the inference credential.
 - **Trusted controller:** calls `http://GATEWAY_HOST:9000/api/...` with the control credential to discover, select, load and unload models. Ordinary workers should receive only the inference key.
 
-`/` is the dashboard. `/v1` is an **API base URL, not a web page**; a browser GET can return 404. Test `/v1/models` with a Bearer header instead. Registering a model in a client does not load it; load through the dashboard or controller first. Exactly one inference request is admitted at a time, with no invisible queue.
+`/` is the dashboard. `/v1` is an **API base URL, not a web page**; a browser GET can return 404. Test `/v1/models` with a Bearer header instead. Registering a model in a client does not load it; load through the dashboard or controller first. Chat requests use the available slots and wait in a bounded queue by default.
 
 For a walkthrough, Windows credentials, a smoke test and status-code troubleshooting, see [client setup](docs/clients.md). For multiple agents, see [orchestration](docs/orchestration.md). Environment variables are a credential convention, not an automatic integration.
 
@@ -138,7 +138,8 @@ Authenticate `/api/*` with the control credential using the `Authorization` head
 | GET | `/api/engines` | Sanitized engine/model catalog |
 | GET | `/api/telemetry` | Real host counters |
 | POST | `/api/engine` | `{"engine":"strata","force":false}`; stops old engine; does not load a model |
-| POST | `/api/model` | `{"model":"qwen3.8-flash-next","force":false}`; optional `engine`, `context`, `reasoning` select validated settings |
+| GET | `/api/model/slots` | [Preview slot counts and memory estimates](docs/features.md#slot-preview) without loading the model |
+| POST | `/api/model` | `{"model":"qwen3.8-flash-next","force":false}`; optional `engine`, `context`, `slots`, `reasoning` select validated settings |
 | GET | `/api/model-files` | Browse administrator-approved model roots (control only) |
 | POST | `/api/models/inspect`, `/api/models` | Inspect existing artifacts, then save a reviewed registration |
 | POST | `/api/unload` | `{"force":false}`; stops engine, retains engine selection |

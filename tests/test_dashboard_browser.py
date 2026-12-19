@@ -719,6 +719,18 @@ async def test_admission_panel_shows_slots_queue_and_asks_for_a_reason_before_ab
     await expect(page.locator("#admission-counters")).to_contain_text(
         "Started: 5 interactive, 9 batch"
     )
+    drop = page.get_by_role("button", name="Drop…")
+    await drop.focus()
+    await page.evaluate("showAdmission({...admissionView, slots_total: 1})")
+    await expect(drop).to_be_focused()
+    await expect(page.locator("#adm-help")).to_contain_text("1 chat slot")
+    await page.evaluate("showAdmission({...admissionView, mode: 'single'})")
+    await expect(page.locator("#admission-badge")).to_have_text("NO QUEUE")
+    await page.evaluate("""showAdmission({...admissionView, mode: 'queued', paused_batch: true,
+        settings: {...admissionView.settings, maxQueue: 0}})""")
+    await expect(page.locator("#admission-badge")).to_have_text("BATCH PAUSED")
+    await expect(page.locator("#admission-summary")).to_contain_text("HTTP 429")
+    await page.evaluate("view => showAdmission(view)", api.state["admission"])
     # Client names are text, never markup.
     assert await page.locator("#admission-slots img").count() == 0
     assert await page.evaluate("window.pwned === undefined")

@@ -1258,6 +1258,12 @@ def create_app(config, admin_key, inference_key, state_dir):
         return manager.spec()
 
     async def read_capacity():
+        manager.refresh_liveness()
+        if manager.phase == "error":
+            admission.reject_queued(
+                503, "backend_exited", "Backend exited; reload using control API"
+            )
+            return Capacity(0, 0)
         native = await manager.native_slots()
         slots = manager.chat_slots(native)
         if slots is None:
@@ -1290,6 +1296,7 @@ def create_app(config, admin_key, inference_key, state_dir):
         request_id = request.scope["igm_request_id"]
         if manager.lifecycle_busy:
             raise HTTPException(409, "Lifecycle operation in progress; retry when ready")
+        del data  # Retain only parsed JSON while waiting for capacity.
         priority, size_class, body_tokens = admission_inputs(request, body)
         client_name = request.headers.get("x-client-name", "unnamed")[:80]
         # Poll the engine before the lifecycle lock: the critical sections below never await,

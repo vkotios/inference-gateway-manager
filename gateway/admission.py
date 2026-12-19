@@ -416,14 +416,20 @@ class Admission:
         self.dispatch()
         timeout = self.policy["interactiveTimeoutS" if priority == INTERACTIVE else "batchTimeoutS"]
         # The body is consumed. Watch ASGI disconnects only until a slot is granted.
-        watcher = asyncio.create_task(self.watch_disconnect(entry, receive)) if receive else None
+        watcher = asyncio.create_task(self.watch_disconnect(receive)) if receive else None
         try:
-            return await asyncio.wait_for(asyncio.shield(entry.future), timeout)
-        except asyncio.TimeoutError:
+            pending = {entry.future}
+            if watcher:
+                pending.add(watcher)
+            await asyncio.wait(pending, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            if watcher and watcher.done():
+                # A grant and disconnect can arrive in the same event-loop turn.
+                self.remove(entry)
+                self.release_id(request_id)
+                raise AdmissionRefused(499, "disconnected", "Client disconnected")
+            if entry.future.done():
+                return entry.future.result()
             self.remove(entry)
-            if entry.future.done() and not entry.future.cancelled():
-                if entry.future.exception() is None:  # admitted in the same tick as the timeout
-                    return entry.future.result()
             self.counters[priority]["timeouts"] += 1
             self.emit("queue_timeout", entry, waited_ms=int((self.clock() - entry.enqueued) * 1000))
             raise AdmissionRefused(
@@ -442,15 +448,14 @@ class Admission:
             if watcher:
                 watcher.cancel()
 
-    async def watch_disconnect(self, entry, receive):
-        while not entry.future.done():
-            if (await receive())["type"] == "http.disconnect":
-                if not entry.future.done():
-                    self.remove(entry)
-                    entry.future.set_exception(
-                        AdmissionRefused(499, "disconnected", "Client disconnected")
-                    )
-                return
+    @staticmethod
+    async def watch_disconnect(receive):
+        try:
+            while (await receive())["type"] != "http.disconnect":
+                pass
+        except Exception:
+            # A failed receive channel cannot deliver the queued response.
+            log.debug("Queued client receive channel closed", exc_info=True)
 
     def blocked_by_queue(self, entry):
         """An arrival never jumps a waiting entry of the same or higher class."""

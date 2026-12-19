@@ -81,6 +81,8 @@ The values above are starting points; tune them from measured traffic. Settings 
 
 ## Dashboard and API
 
+The queue limit counts requests. Each waiting request can contain up to 8 MiB of JSON before parsing, and parsed objects can consume more memory. Lower `maxQueue` for large prompts or tight host budgets.
+
 The **Chat admission** card shows queue depth, the longest current wait, one row per running request (client, class, whether it uses the reserved slot, elapsed time, tokens so far) and one per waiting request (position, wait, expected length), with counters and p95 waits. Actions:
 
 - **Pause batch / Resume batch**: stop admitting batch requests; running ones finish; interactive is unaffected.

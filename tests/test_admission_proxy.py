@@ -446,3 +446,60 @@ async def test_finished_requests_teach_the_run_history_used_for_borrowing(harnes
         h.backend.gates.clear()
     assert list(h.admission.history["orch/run-5"]) == [60, 60, 60]
     assert h.admission.expected_length(None, "orch/run-5", None) == (60, "history")
+
+
+@pytest.mark.asyncio
+async def test_waiter_fails_when_engine_exits(harness):
+    h = harness(slots=1)
+    h.post()
+    await h.until(lambda: len(h.backend.bodies) == 1)
+    pending = h.post()
+    await h.until(lambda: len(h.admission.queue) == 1)
+    h.manager.process.poll = lambda: 1
+    response = await asyncio.wait_for(pending, 3)
+    assert response.status_code == 503
+    assert response.headers["x-igm-code"] == "backend_exited"
+    assert not h.admission.queue and len(h.backend.bodies) == 1
+
+
+@pytest.mark.asyncio
+async def test_socket_disconnect_removes_queued_proxy_request(harness):
+    h = harness(slots=1)
+    h.post()
+    await h.until(lambda: len(h.backend.bodies) == 1)
+    inbound = asyncio.Queue()
+    inbound.put_nowait({"type": "http.request", "body": b'{"model":"fixture"}', "more_body": False})
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/chat/completions",
+        "query_string": b"",
+        "headers": [(b"host", b"testserver"), (b"authorization", ("Bearer " + INFER).encode())],
+    }
+    sent = asyncio.Queue()
+    task = asyncio.create_task(h.app(scope, inbound.get, sent.put))
+    h.tasks.append(task)
+    await h.until(lambda: len(h.admission.queue) == 1)
+    inbound.put_nowait({"type": "http.disconnect"})
+    await asyncio.wait_for(task, 2)
+    assert not h.admission.queue and len(h.backend.bodies) == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_slot_preview_leaves_active_model_untouched(harness):
+    h = harness(slots=3)
+    original = h.manager.process
+    h.manager.config["engines"]["one"]["models"]["other"] = {
+        "argv": ["fixture"],
+        "base_url": "http://127.0.0.1:2",
+        "chat_slots": 2,
+    }
+    r = await h.admin.get("/api/model/slots", params={"engine": "one", "model": "other"})
+    assert r.status_code == 200
+    data = r.json()
+    assert not data["adjustable"] and data["selected_slots"] == 2
+    assert [(item["slots"], item["selectable"]) for item in data["options"]] == [(2, True)]
+    assert h.manager.model == "fixture" and h.manager.process is original

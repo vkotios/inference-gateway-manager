@@ -560,6 +560,7 @@ def test_slot_limits_default_to_fixed_at_chat_slots_and_appear_in_the_summary(tm
         ),
         ({"chat_slots": 5}, "slot range"),
         ({"chat_slots": 0}, "chat_slots"),
+        ({"slot_limits": {"min": 1, "max": 65, "presets": [1], "adjustable": True}}, "64 choices"),
         ({"slot_limits": {"min": 2, "max": 4, "presets": [2], "adjustable": True}}, "slot range"),
         ({"slot_limits": {"min": 1, "max": 4, "presets": [1, 9], "adjustable": True}}, "presets"),
         ({"slot_limits": {"min": 1, "max": 4, "presets": [1], "adjustable": "yes"}}, "slot limits"),
